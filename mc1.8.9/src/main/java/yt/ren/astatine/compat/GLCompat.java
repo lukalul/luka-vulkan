@@ -1,0 +1,1266 @@
+package yt.ren.astatine.compat;
+
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.FloatBuffer;
+import java.nio.IntBuffer;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import org.lwjgl.system.MemoryUtil;
+import yt.ren.astatine.Native;
+import yt.ren.astatine.render.GL;
+import yt.ren.astatine.render.GLCapabilities;
+import yt.ren.astatine.render.GLState;
+
+/**
+ * OpenGL entry points for mods that call LWJGL directly. There is no OpenGL context under this renderer, so
+ * {@link GLCompatPlugin} rewrites LWJGL's GL classes: a public static method here with the same name and descriptor
+ * as a GL method replaces it, and every other GL method becomes a no-op returning zero, so no call can reach a missing
+ * driver and abort the JVM. Custom GLSL shaders and raw framebuffers are therefore inert, not translated.
+ *
+ * <p>Everything here runs on the game thread, the same thread that writes the renderer's command stream.
+ */
+public final class GLCompat {
+	private static final int STRIDE = 28;
+
+	private GLCompat() {
+	}
+
+	// ---- capabilities and fixed state ----
+
+	public static void glEnable(int capability) {
+		GL.enable(capability);
+	}
+
+	public static void glDisable(int capability) {
+		GL.disable(capability);
+	}
+
+	public static boolean glIsEnabled(int capability) {
+		return GL.isEnabled(capability);
+	}
+
+	public static void glBlendEquation(int mode) {
+		GL.blendEquation(mode == 0x8008); // GL_MAX; other equations are treated as add
+	}
+
+	public static void glBlendFunc(int source, int destination) {
+		GL.blendFunc(source, destination, source, destination);
+	}
+
+	public static void glBlendFuncSeparate(int sourceColor, int destinationColor, int sourceAlpha, int destinationAlpha) {
+		GL.blendFunc(sourceColor, destinationColor, sourceAlpha, destinationAlpha);
+	}
+
+	public static void glAlphaFunc(int function, float reference) {
+		GL.alphaFunc(function, reference);
+	}
+
+	public static void glDepthMask(boolean mask) {
+		GL.depthMask(mask);
+	}
+
+	public static void glDepthFunc(int function) {
+		GL.depthFunc(function);
+	}
+
+	public static void glColorMask(boolean red, boolean green, boolean blue, boolean alpha) {
+		GL.colorMask(red, green, blue, alpha);
+	}
+
+	public static void glCullFace(int face) {
+		GL.cullFace(face);
+	}
+
+	public static void glPolygonOffset(float factor, float units) {
+		GL.polygonOffset(factor, units);
+	}
+
+	public static void glShadeModel(int mode) {
+		GL.shadeModel(mode);
+	}
+
+	public static void glViewport(int x, int y, int width, int height) {
+		GL.viewport(x, y, width, height);
+	}
+
+	public static void glScissor(int x, int y, int width, int height) {
+		GL.scissor(x, y, width, height);
+	}
+
+	public static void glLineWidth(float width) {
+		GL.lineWidth(width);
+	}
+
+	public static void glClear(int mask) {
+		GL.clear(mask);
+	}
+
+	public static void glClearColor(float red, float green, float blue, float alpha) {
+		GL.clearColor(red, green, blue, alpha);
+	}
+
+	public static void glClearDepth(double depth) {
+		GL.clearDepth((float) depth);
+	}
+
+	public static void glPushAttrib(int mask) {
+		GL.pushAttributes(mask);
+	}
+
+	public static void glPopAttrib() {
+		GL.popAttributes();
+	}
+
+	// ---- current vertex attributes ----
+
+	public static void glColor4f(float red, float green, float blue, float alpha) {
+		GL.color(red, green, blue, alpha);
+	}
+
+	public static void glColor3f(float red, float green, float blue) {
+		GL.color(red, green, blue, 1f);
+	}
+
+	public static void glColor4d(double red, double green, double blue, double alpha) {
+		GL.color((float) red, (float) green, (float) blue, (float) alpha);
+	}
+
+	public static void glColor3d(double red, double green, double blue) {
+		GL.color((float) red, (float) green, (float) blue, 1f);
+	}
+
+	public static void glColor4ub(byte red, byte green, byte blue, byte alpha) {
+		GL.color((red & 255) / 255f, (green & 255) / 255f, (blue & 255) / 255f, (alpha & 255) / 255f);
+	}
+
+	public static void glNormal3f(float x, float y, float z) {
+		GL.normal(x, y, z);
+	}
+
+	public static void glTexCoord2f(float s, float t) {
+		currentS = s;
+		currentT = t;
+		if (!inBegin) GL.texCoord(0, s, t);
+	}
+
+	public static void glTexCoord2d(double s, double t) {
+		glTexCoord2f((float) s, (float) t);
+	}
+
+	public static void glMultiTexCoord2f(int unit, float s, float t) {
+		GL.texCoord(unit & 7, s, t);
+	}
+
+	// ---- matrices ----
+
+	public static void glMatrixMode(int mode) {
+		GL.matrixMode(mode);
+	}
+
+	public static void glLoadIdentity() {
+		GL.loadIdentity();
+	}
+
+	public static void glPushMatrix() {
+		GL.pushMatrix();
+	}
+
+	public static void glPopMatrix() {
+		GL.popMatrix();
+	}
+
+	public static void glTranslatef(float x, float y, float z) {
+		GL.translate(x, y, z);
+	}
+
+	public static void glTranslated(double x, double y, double z) {
+		GL.translate((float) x, (float) y, (float) z);
+	}
+
+	public static void glScalef(float x, float y, float z) {
+		GL.scale(x, y, z);
+	}
+
+	public static void glScaled(double x, double y, double z) {
+		GL.scale((float) x, (float) y, (float) z);
+	}
+
+	public static void glRotatef(float angle, float x, float y, float z) {
+		GL.rotate(angle, x, y, z);
+	}
+
+	public static void glRotated(double angle, double x, double y, double z) {
+		GL.rotate((float) angle, (float) x, (float) y, (float) z);
+	}
+
+	public static void glOrtho(double left, double right, double bottom, double top, double near, double far) {
+		GL.ortho((float) left, (float) right, (float) bottom, (float) top, (float) near, (float) far);
+	}
+
+	public static void glMultMatrix(FloatBuffer matrix) {
+		GL.multMatrix(MemoryUtil.memAddress(matrix));
+	}
+
+	public static void glMultMatrixf(FloatBuffer matrix) {
+		GL.multMatrix(MemoryUtil.memAddress(matrix));
+	}
+
+	// ---- textures ----
+
+	public static void glActiveTexture(int unit) {
+		GL.activeTexture(unit - 0x84C0); // the renderer takes a plain unit index, GL passes GL_TEXTURE0 + index
+	}
+
+	public static void glBindTexture(int target, int name) {
+		GL.bindTexture(TextureNames.handle(name));
+	}
+
+	public static void glTexParameteri(int target, int name, int value) {
+		glTexParameterf(target, name, value);
+	}
+
+	public static void glTexParameterf(int target, int name, float value) {
+		TEXTURES.computeIfAbsent(TextureNames.current(), key -> new Tex()).parameters.put(name, value);
+		GL.textureParameter(name, value);
+	}
+
+	public static void glCopyTexSubImage2D(int target, int level, int destinationX, int destinationY, int x, int y, int width, int height) {
+		// luka: OpenGL copies from the read framebuffer; the renderer copies from the target it draws into
+		long draw = GL.framebufferValue(), read = GL.readFramebufferValue();
+		if (read != draw) GL.bindDrawFramebuffer(read);
+		Native.copyFromTarget(level, destinationX, destinationY, x, y, width, height);
+		if (read != draw) {
+			GL.bindDrawFramebuffer(draw);
+			GL.bindReadFramebuffer(read);
+		}
+	}
+
+	// luka: what a texture holds, for mods that check an allocation (GL_TEXTURE_WIDTH and so on)
+	public static int glGetTexLevelParameteri(int target, int level, int name) {
+		int texture = TextureNames.current();
+		Tex tex = TEXTURES.get(texture);
+		switch (name) {
+			case 0x1000: // GL_TEXTURE_WIDTH
+				if (tex != null && tex.width > 0) return tex.width >> level;
+				return TextureNames.has(texture) ? Native.textureWidth(TextureNames.handle(texture)) >> level : 0;
+			case 0x1001: // GL_TEXTURE_HEIGHT
+				if (tex != null && tex.height > 0) return tex.height >> level;
+				return TextureNames.has(texture) ? Native.textureHeight(TextureNames.handle(texture)) >> level : 0;
+			case 0x8071: // GL_TEXTURE_DEPTH
+				return 1;
+			case 0x1003: // GL_TEXTURE_INTERNAL_FORMAT
+				return tex != null && tex.floating ? 0x881A : 0x8058; // GL_RGBA16F, GL_RGBA8
+			default:
+				return 0;
+		}
+	}
+
+	public static void glGetTexLevelParameteriv(int target, int level, int name, IntBuffer destination) {
+		destination.put(destination.position(), glGetTexLevelParameteri(target, level, name));
+	}
+
+	public static void glGetTexLevelParameter(int target, int level, int name, IntBuffer destination) {
+		glGetTexLevelParameteriv(target, level, name, destination);
+	}
+
+	// ---- queries ----
+
+	public static int glGetError() {
+		return 0;
+	}
+
+	public static String glGetString(int name) {
+		return GLCapabilities.string(name);
+	}
+
+	public static int glGetInteger(int name) {
+		switch (name) {
+			case 0x8CA6: // GL_FRAMEBUFFER_BINDING / GL_DRAW_FRAMEBUFFER_BINDING
+				return currentFramebufferId();
+			case 0x8CAA: // GL_READ_FRAMEBUFFER_BINDING
+				return framebufferId(GL.readFramebufferValue());
+			// luka: the window is the back buffer, a framebuffer draws into its first colour attachment
+			case 0x0C01: // GL_DRAW_BUFFER
+				return GL.framebufferValue() == 0L ? 0x0405 : 0x8CE0;
+			case 0x0C02: // GL_READ_BUFFER
+				return GL.readFramebufferValue() == 0L ? 0x0405 : 0x8CE0;
+			case 0x8CA7: // GL_RENDERBUFFER_BINDING
+				return boundRenderbuffer;
+			case 0x8B8D: // GL_CURRENT_PROGRAM
+				return currentProgram;
+			case 0x8069: // GL_TEXTURE_BINDING_2D
+				return TextureNames.current();
+			case 0x0BA0: // GL_MATRIX_MODE
+				return GL.matrixModeValue();
+			case 0x84E0: // GL_ACTIVE_TEXTURE
+				return 0x84C0 + GL.activeUnit();
+			case 0x0D33: // GL_MAX_TEXTURE_SIZE
+				return 16384;
+			// luka: mods read these to put state back afterwards, so answering 0 would restore a broken state
+			case 0x80C9: // GL_BLEND_SRC_RGB
+			case 0x0BE1: // GL_BLEND_SRC
+				return GL.blendValue(0);
+			case 0x80C8: // GL_BLEND_DST_RGB
+			case 0x0BE0: // GL_BLEND_DST
+				return GL.blendValue(1);
+			case 0x80CB: // GL_BLEND_SRC_ALPHA
+				return GL.blendValue(2);
+			case 0x80CA: // GL_BLEND_DST_ALPHA
+				return GL.blendValue(3);
+			case 0x0BC1: // GL_ALPHA_TEST_FUNC
+				return GL.alphaFunctionValue();
+			case 0x0B74: // GL_DEPTH_FUNC
+				return GL.depthFunctionValue();
+			case 0x0B45: // GL_CULL_FACE_MODE
+				return GL.cullFaceValue();
+			default:
+				return 0;
+		}
+	}
+
+	public static void glGetInteger(int name, IntBuffer destination) {
+		if (name == 0x0BA2) { // GL_VIEWPORT
+			GLState.readViewport(MemoryUtil.memAddress(destination));
+		} else {
+			destination.put(destination.position(), glGetInteger(name));
+		}
+	}
+
+	public static void glGetIntegerv(int name, IntBuffer destination) {
+		glGetInteger(name, destination);
+	}
+
+	public static boolean glGetBoolean(int name) {
+		switch (name) {
+			case 0x0B72: // GL_DEPTH_WRITEMASK
+				return GL.depthMaskValue();
+			case 0x0C23: // GL_COLOR_WRITEMASK
+				return true;
+			default:
+				return false;
+		}
+	}
+
+	public static void glGetBoolean(int name, ByteBuffer destination) {
+		byte value = (byte) (glGetBoolean(name) ? 1 : 0);
+		int at = destination.position();
+		int count = name == 0x0C23 ? 4 : 1;
+		for (int i = 0; i < count; i++) destination.put(at + i, value);
+	}
+
+	public static float glGetFloat(int name) {
+		if (name == 0x0BC2) return GL.alphaReferenceValue(); // GL_ALPHA_TEST_REF
+		return name == 0x0B21 ? GL.lineWidthValue() : 0f;
+	}
+
+	public static void glGetFloat(int name, FloatBuffer destination) {
+		switch (name) {
+			case 0x0BA6: // GL_MODELVIEW_MATRIX
+			case 0x0BA7: // GL_PROJECTION_MATRIX
+			case 0x0BA8: // GL_TEXTURE_MATRIX
+				GLState.readMatrix(name, MemoryUtil.memAddress(destination));
+				break;
+			case 0x0B00: { // GL_CURRENT_COLOR
+				int at = destination.position();
+				for (int i = 0; i < 4; i++) destination.put(at + i, GL.currentColor[i]);
+				break;
+			}
+			default:
+				destination.put(destination.position(), glGetFloat(name));
+				break;
+		}
+	}
+
+	public static void glGetFloatv(int name, FloatBuffer destination) {
+		glGetFloat(name, destination);
+	}
+
+	// ---- textures and framebuffers created by mods ----
+
+	private static final class Tex {
+		int width, height;
+		boolean floating;
+		boolean ownedByFramebuffer;
+		final Map<Integer, Float> parameters = new HashMap<>();
+	}
+
+	private static final class Fbo {
+		long handle;
+		int color;
+		int colorRenderbuffer; // luka: a renderbuffer as the colour attachment instead of a texture
+		boolean depth;
+	}
+
+	// luka: renderbuffers are storage sizes; the renderer's framebuffer holds the image
+	private record Renderbuffer(int width, int height, int format) {
+	}
+
+	private static final Map<Integer, Renderbuffer> RENDERBUFFERS = new HashMap<>();
+	private static int boundRenderbuffer;
+	/** luka: the framebuffer bound for reading when it is not the one drawn into (GL_READ_FRAMEBUFFER). */
+	private static Fbo readFbo;
+
+	private static final Map<Integer, Tex> TEXTURES = new HashMap<>();
+	private static final Map<Integer, Fbo> FRAMEBUFFERS = new HashMap<>();
+	private static final Map<Long, Integer> FRAMEBUFFER_IDS = new HashMap<>();
+	private static int nextFramebuffer = 1;
+	private static int nextRenderbuffer = 1;
+	private static Fbo boundFbo;
+	private static long mainFramebuffer;
+
+	/** Gives a renderer framebuffer an OpenGL-style id so mods can save and restore it. */
+	public static int registerFramebuffer(long handle) {
+		Integer known = FRAMEBUFFER_IDS.get(handle);
+		if (known != null) return known;
+		if (mainFramebuffer == 0L) mainFramebuffer = handle; // the game creates its main render target first
+		int id = nextFramebuffer++;
+		Fbo fbo = new Fbo();
+		fbo.handle = handle;
+		FRAMEBUFFERS.put(id, fbo);
+		FRAMEBUFFER_IDS.put(handle, id);
+		return id;
+	}
+
+	private static int currentFramebufferId() {
+		return framebufferId(GL.framebufferValue());
+	}
+
+	private static int framebufferId(long handle) {
+		return handle == 0L ? 0 : registerFramebuffer(handle);
+	}
+
+	public static int glGenTextures() {
+		int name = TextureNames.allocate();
+		TextureNames.put(name, Native.textureCreate());
+		return name;
+	}
+
+	public static void glDeleteTextures(int name) {
+		Tex tex = TEXTURES.remove(name);
+		if (tex == null || !tex.ownedByFramebuffer) {
+			if (TextureNames.has(name)) Native.textureDetach(TextureNames.handle(name));
+		}
+		TextureNames.remove(name);
+	}
+
+	public static void glTexImage2D(int target, int level, int internalFormat, int width, int height, int border, int format, int type, ByteBuffer pixels) {
+		if (level != 0) return;
+		int name = TextureNames.current();
+		Tex tex = TEXTURES.computeIfAbsent(name, key -> new Tex());
+		tex.width = width;
+		tex.height = height;
+		tex.floating = internalFormat == 0x881A; // GL_RGBA16F: storage comes with its framebuffer
+		if (tex.floating) return;
+		if (!TextureNames.has(name)) {
+			TextureNames.put(name, Native.textureCreate());
+			GL.bindTexture(TextureNames.handle(name));
+		}
+		long handle = TextureNames.handle(name);
+		Native.textureAllocate(handle, width, height);
+		if (pixels == null) return;
+		ByteBuffer bgra = ByteBuffer.allocateDirect(width * height * 4).order(ByteOrder.nativeOrder());
+		for (int i = 0, at = pixels.position(), n = width * height; i < n; i++, at += 4) {
+			byte a = pixels.get(at), b = pixels.get(at + 1), c = pixels.get(at + 2), d = pixels.get(at + 3);
+			if (format == 0x1908) bgra.put(c).put(b).put(a).put(d); // GL_RGBA
+			else bgra.put(a).put(b).put(c).put(d);
+		}
+		Native.textureUpload(handle, 0, 0, 0, width, height, MemoryUtil.memAddress0(bgra));
+	}
+
+	public static int glGenFramebuffers() {
+		int id = nextFramebuffer++;
+		FRAMEBUFFERS.put(id, new Fbo());
+		return id;
+	}
+
+	public static void glDeleteFramebuffers(int id) {
+		Fbo fbo = FRAMEBUFFERS.remove(id);
+		if (fbo == null) return;
+		if (fbo == boundFbo) glBindFramebuffer(0x8D40, 0);
+		if (fbo == readFbo) {
+			readFbo = null;
+			GL.bindReadFramebuffer(GL.framebufferValue());
+		}
+		if (fbo.handle != 0L) {
+			FRAMEBUFFER_IDS.remove(fbo.handle);
+			Native.framebufferRelease(fbo.handle);
+		}
+		if (fbo.color != 0 && TEXTURES.containsKey(fbo.color)) TextureNames.remove(fbo.color);
+	}
+
+	/** Attachments are collected first and the renderer object is built once the framebuffer is complete. */
+	private static void materialize(Fbo fbo) {
+		if (fbo == null || fbo.handle != 0L) return;
+		if (fbo.color == 0 && fbo.colorRenderbuffer != 0) {
+			Renderbuffer storage = RENDERBUFFERS.get(fbo.colorRenderbuffer);
+			if (storage == null || storage.width() <= 0) return;
+			boolean floating = storage.format() == 0x881A; // GL_RGBA16F
+			fbo.handle = floating ? Native.framebufferCreateFloat(storage.width(), storage.height())
+					: Native.framebufferCreate(storage.width(), storage.height(), fbo.depth);
+			FRAMEBUFFER_IDS.put(fbo.handle, idOf(fbo));
+			return;
+		}
+		if (fbo.color == 0) return;
+		Tex tex = TEXTURES.get(fbo.color);
+		if (tex == null || tex.width <= 0) return;
+		fbo.handle = tex.floating ? Native.framebufferCreateFloat(tex.width, tex.height) : Native.framebufferCreate(tex.width, tex.height, fbo.depth);
+		tex.ownedByFramebuffer = true;
+		long colorTexture = Native.framebufferTexture(fbo.handle);
+		TextureNames.put(fbo.color, colorTexture);
+		// the filter and wrap settings were made on the placeholder: without them the default mipmapped filter makes this texture incomplete
+		GL.bindTexture(colorTexture);
+		GL.textureParameter(0x2801, 0x2601); // GL_TEXTURE_MIN_FILTER = GL_LINEAR unless the mod chose otherwise below
+		for (Map.Entry<Integer, Float> parameter : tex.parameters.entrySet()) GL.textureParameter(parameter.getKey(), parameter.getValue());
+		GL.bindTexture(TextureNames.handle(TextureNames.current()));
+		FRAMEBUFFER_IDS.put(fbo.handle, idOf(fbo));
+	}
+
+	private static int idOf(Fbo fbo) {
+		for (Map.Entry<Integer, Fbo> entry : FRAMEBUFFERS.entrySet()) {
+			if (entry.getValue() == fbo) return entry.getKey();
+		}
+		return 0;
+	}
+
+	private static final int READ_FRAMEBUFFER = 0x8CA8, DRAW_FRAMEBUFFER = 0x8CA9;
+
+	public static void glBindFramebuffer(int target, int id) {
+		materialize(boundFbo);
+		materialize(readFbo);
+		Fbo fbo = id == 0 ? null : FRAMEBUFFERS.get(id);
+		if (id != 0 && fbo == null) return;
+		materialize(fbo);
+		long handle = fbo == null ? 0L : fbo.handle;
+		// luka: GL_READ_FRAMEBUFFER moves only the read binding, GL_DRAW_FRAMEBUFFER only the draw binding
+		if (target == READ_FRAMEBUFFER) {
+			readFbo = fbo;
+			GL.bindReadFramebuffer(handle);
+			return;
+		}
+		boundFbo = fbo;
+		if (target != DRAW_FRAMEBUFFER) readFbo = fbo;
+		if (fbo != null && handle == 0L) return; // attachments still to come: bound once they are complete
+		long read = GL.readFramebufferValue();
+		GL.bindFramebuffer(handle);
+		if (target == DRAW_FRAMEBUFFER) GL.bindReadFramebuffer(read);
+	}
+
+	/** luka: the framebuffer a target names now, or null for the window. */
+	private static Fbo framebufferFor(int target) {
+		if (target == READ_FRAMEBUFFER) {
+			if (readFbo != null && (readFbo.handle == 0L || readFbo.handle == GL.readFramebufferValue())) return readFbo;
+			long handle = GL.readFramebufferValue();
+			return handle == 0L ? null : FRAMEBUFFERS.get(registerFramebuffer(handle));
+		}
+		if (boundFbo != null && (boundFbo.handle == 0L || boundFbo.handle == GL.framebufferValue())) return boundFbo;
+		long handle = GL.framebufferValue();
+		return handle == 0L ? null : FRAMEBUFFERS.get(registerFramebuffer(handle));
+	}
+
+	public static void glFramebufferTexture2D(int target, int attachment, int textureTarget, int texture, int level) {
+		Fbo fbo = target == READ_FRAMEBUFFER ? readFbo : boundFbo;
+		if (fbo != null && attachment == 0x8CE0) { // GL_COLOR_ATTACHMENT0
+			fbo.color = texture;
+			fbo.colorRenderbuffer = 0;
+		}
+	}
+
+	public static void glFramebufferRenderbuffer(int target, int attachment, int renderbufferTarget, int renderbuffer) {
+		Fbo fbo = target == READ_FRAMEBUFFER ? readFbo : boundFbo;
+		if (fbo == null) return;
+		if (attachment == 0x8D00 || attachment == 0x821A) fbo.depth = true; // depth or depth-stencil
+		if (attachment == 0x8CE0) { // luka: a colour renderbuffer
+			fbo.colorRenderbuffer = renderbuffer;
+			fbo.color = 0;
+		}
+	}
+
+	public static int glGenRenderbuffers() {
+		return nextRenderbuffer++;
+	}
+
+	public static void glBindRenderbuffer(int target, int renderbuffer) {
+		boundRenderbuffer = renderbuffer;
+	}
+
+	public static void glRenderbufferStorage(int target, int format, int width, int height) {
+		if (boundRenderbuffer != 0) RENDERBUFFERS.put(boundRenderbuffer, new Renderbuffer(width, height, format));
+	}
+
+	public static void glDeleteRenderbuffers(int renderbuffer) {
+		RENDERBUFFERS.remove(renderbuffer);
+		if (boundRenderbuffer == renderbuffer) boundRenderbuffer = 0;
+	}
+
+	public static int glCheckFramebufferStatus(int target) {
+		Fbo fbo = target == READ_FRAMEBUFFER ? readFbo : boundFbo;
+		if (fbo != null) {
+			materialize(fbo);
+			if (fbo.handle != 0L) {
+				if (target == READ_FRAMEBUFFER) {
+					GL.bindReadFramebuffer(fbo.handle);
+				} else if (fbo.handle != GL.framebufferValue()) {
+					long read = GL.readFramebufferValue();
+					GL.bindFramebuffer(fbo.handle);
+					if (target == DRAW_FRAMEBUFFER || readFbo != fbo) GL.bindReadFramebuffer(read);
+				}
+			}
+		}
+		return 0x8CD5; // GL_FRAMEBUFFER_COMPLETE
+	}
+
+	// luka: what a framebuffer's colour attachment is, for mods that check the target before drawing into it
+	public static int glGetFramebufferAttachmentParameteri(int target, int attachment, int name) {
+		Fbo fbo = framebufferFor(target);
+		if (fbo == null || attachment != 0x8CE0) return 0;
+		if (fbo.color == 0 && fbo.colorRenderbuffer == 0 && fbo.handle != 0L) adoptColorTexture(fbo);
+		switch (name) {
+			case 0x8CD0: // GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE
+				return fbo.color != 0 ? 0x1702 : fbo.colorRenderbuffer != 0 ? 0x8D41 : 0; // GL_TEXTURE, GL_RENDERBUFFER
+			case 0x8CD1: // GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME
+				return fbo.color != 0 ? fbo.color : fbo.colorRenderbuffer;
+			default: // the mip level, cube face and layer are all zero
+				return 0;
+		}
+	}
+
+	public static void glGetFramebufferAttachmentParameteriv(int target, int attachment, int name, IntBuffer destination) {
+		destination.put(destination.position(), glGetFramebufferAttachmentParameteri(target, attachment, name));
+	}
+
+	public static void glGetFramebufferAttachmentParameter(int target, int attachment, int name, IntBuffer destination) {
+		glGetFramebufferAttachmentParameteriv(target, attachment, name, destination);
+	}
+
+	/**
+	 * luka: makes a texture name, already given out by glGenTextures, stand for a renderer framebuffer's colour image
+	 * (RenderTargetMixin, for the game's render targets). The framebuffer owns the image: deleting the name later
+	 * releases only the placeholder made for it, which is dropped here.
+	 */
+	public static void adoptFramebufferTexture(int name, long framebuffer) {
+		long texture = Native.framebufferTexture(framebuffer);
+		if (texture == 0L) return;
+		if (TextureNames.has(name) && TextureNames.handle(name) != texture && !TEXTURES.containsKey(name)) {
+			Native.textureDetach(TextureNames.handle(name));
+		}
+		TextureNames.put(name, texture);
+		Tex tex = new Tex();
+		tex.width = Native.textureWidth(texture);
+		tex.height = Native.textureHeight(texture);
+		tex.ownedByFramebuffer = true;
+		TEXTURES.put(name, tex);
+	}
+
+	/** A framebuffer the renderer made itself (the game's main target) gets a texture name for its colour image. */
+	private static void adoptColorTexture(Fbo fbo) {
+		long texture = Native.framebufferTexture(fbo.handle);
+		if (texture == 0L) return;
+		int name = TextureNames.allocate();
+		TextureNames.put(name, texture);
+		Tex tex = new Tex();
+		tex.width = Native.textureWidth(texture);
+		tex.height = Native.textureHeight(texture);
+		tex.ownedByFramebuffer = true;
+		TEXTURES.put(name, tex);
+		fbo.color = name;
+	}
+
+	// luka: glBlitFramebuffer, colour only, from the read framebuffer to the draw framebuffer
+	public static void glBlitFramebuffer(int sourceX0, int sourceY0, int sourceX1, int sourceY1, int destinationX0,
+			int destinationY0, int destinationX1, int destinationY1, int mask, int filter) {
+		if ((mask & 0x4000) == 0 || !blitAvailable) return; // GL_COLOR_BUFFER_BIT
+		try {
+			Native.framebufferCopy(GL.readFramebufferValue(), GL.framebufferValue(), sourceX0, sourceY0, sourceX1,
+					sourceY1, destinationX0, destinationY0, destinationX1, destinationY1, filter == 0x2601); // GL_LINEAR
+		} catch (UnsatisfiedLinkError olderLibrary) {
+			blitAvailable = false; // a native library built before blits: they do nothing, as they used to
+		}
+	}
+
+	private static boolean blitAvailable = true;
+
+	// ---- luka: GPU timer queries, answered with the time the call was made on the game thread ----
+
+	private static final Map<Integer, long[]> QUERIES = new HashMap<>();
+	private static int nextQuery = 1;
+	private static int activeQuery;
+
+	public static int glGenQueries() {
+		int id = nextQuery++;
+		QUERIES.put(id, new long[2]);
+		return id;
+	}
+
+	public static void glDeleteQueries(int query) {
+		QUERIES.remove(query);
+	}
+
+	public static void glQueryCounter(int query, int target) {
+		long[] value = QUERIES.get(query);
+		if (value != null) value[0] = System.nanoTime();
+	}
+
+	public static void glBeginQuery(int target, int query) {
+		long[] value = QUERIES.get(query);
+		if (value != null) value[1] = System.nanoTime();
+		activeQuery = query;
+	}
+
+	public static void glEndQuery(int target) {
+		long[] value = QUERIES.get(activeQuery);
+		if (value != null) value[0] = System.nanoTime() - value[1];
+		activeQuery = 0;
+	}
+
+	public static long glGetQueryObjectui64(int query, int name) {
+		if (name == 0x8867) return 1; // GL_QUERY_RESULT_AVAILABLE
+		long[] value = QUERIES.get(query);
+		return value == null ? 0L : value[0];
+	}
+
+	public static long glGetQueryObjecti64(int query, int name) {
+		return glGetQueryObjectui64(query, name);
+	}
+
+	public static int glGetQueryObjecti(int query, int name) {
+		return (int) glGetQueryObjectui64(query, name);
+	}
+
+	public static int glGetQueryObjectui(int query, int name) {
+		return glGetQueryObjecti(query, name);
+	}
+
+	public static void glGetQueryObjectiv(int query, int name, IntBuffer destination) {
+		destination.put(destination.position(), glGetQueryObjecti(query, name));
+	}
+
+	public static void glGetQueryObjectuiv(int query, int name, IntBuffer destination) {
+		glGetQueryObjectiv(query, name, destination);
+	}
+
+	public static void glGetQueryObject(int query, int name, IntBuffer destination) {
+		glGetQueryObjectiv(query, name, destination);
+	}
+
+	// ---- pixel read-back (screen capture): pixel buffers are plain memory, reads complete immediately ----
+
+	private static final Map<Integer, ByteBuffer> PIXEL_BUFFERS = new HashMap<>();
+	private static int nextPixelBuffer = 1;
+	private static int boundPackBuffer;
+	private static int packAlignment = 4;
+
+	public static int glGenBuffers() {
+		return nextPixelBuffer++;
+	}
+
+	public static void glBindBuffer(int target, int buffer) {
+		if (target == 0x88EB) boundPackBuffer = buffer; // GL_PIXEL_PACK_BUFFER
+	}
+
+	public static void glBufferData(int target, long size, int usage) {
+		if (target == 0x88EB && boundPackBuffer != 0) {
+			PIXEL_BUFFERS.put(boundPackBuffer, ByteBuffer.allocateDirect((int) size).order(ByteOrder.nativeOrder()));
+		}
+	}
+
+	public static ByteBuffer glMapBuffer(int target, int access, long length, ByteBuffer old) {
+		ByteBuffer buffer = target == 0x88EB ? PIXEL_BUFFERS.get(boundPackBuffer) : null;
+		if (buffer != null) {
+			buffer.clear();
+			PendingRead read = PENDING_READS.remove(boundPackBuffer);
+			if (read != null) Native.readbackFinish(read.ticket, read.format, read.alignment, MemoryUtil.memAddress0(buffer) + read.offset);
+		}
+		return buffer;
+	}
+
+	public static ByteBuffer glMapBuffer(int target, int access) {
+		return glMapBuffer(target, access, 0L, null);
+	}
+
+	public static boolean glUnmapBuffer(int target) {
+		return true;
+	}
+
+	public static void glDeleteBuffers(int buffer) {
+		PIXEL_BUFFERS.remove(buffer);
+		PENDING_READS.remove(buffer);
+	}
+
+	public static void glPixelStorei(int name, int value) {
+		if (name == 0x0D05) packAlignment = Math.max(1, value); // GL_PACK_ALIGNMENT
+	}
+
+	public static void glReadPixels(int x, int y, int width, int height, int format, int type, long offset) {
+		ByteBuffer buffer = PIXEL_BUFFERS.get(boundPackBuffer);
+		if (buffer == null || offset + readBytes(width, height, format) > buffer.capacity()) return;
+		long ticket = beginRead(x, y, width, height);
+		if (ticket != 0L) PENDING_READS.put(boundPackBuffer, new PendingRead(ticket, format, packAlignment, offset));
+	}
+
+	public static void glReadPixels(int x, int y, int width, int height, int format, int type, ByteBuffer pixels) {
+		if (readBytes(width, height, format) > pixels.remaining()) return;
+		long ticket = beginRead(x, y, width, height);
+		if (ticket != 0L) Native.readbackFinish(ticket, format, packAlignment, MemoryUtil.memAddress0(pixels) + pixels.position());
+	}
+
+	private static long beginRead(int x, int y, int width, int height) {
+		long framebuffer = GL.framebufferValue();
+		if (framebuffer == 0L) framebuffer = mainFramebuffer;
+		if (framebuffer == 0L) return 0L;
+		return Native.readbackBegin(Native.framebufferTexture(framebuffer), x, y, width, height);
+	}
+
+	private static long readBytes(int width, int height, int format) {
+		int components = format == 0x1907 || format == 0x80E0 ? 3 : format == 0x1908 || format == 0x80E1 ? 4 : 1;
+		long rowBytes = (long) width * components;
+		return height * (rowBytes + (packAlignment - rowBytes % packAlignment) % packAlignment);
+	}
+
+	private record PendingRead(long ticket, int format, int alignment, long offset) {
+	}
+
+	private static final Map<Integer, PendingRead> PENDING_READS = new HashMap<>();
+
+	// ---- GLSL programs: luka's own run as built-in Vulkan shaders, chosen from their source; any other is translated
+	// to Vulkan GLSL and compiled at run time (CustomProgram) ----
+
+	private static final int LOCATION_FIRST = 0, LOCATION_SAMPLER = 2;
+	private static final org.apache.logging.log4j.Logger PROGRAM_LOG = org.apache.logging.log4j.LogManager.getLogger("Astatine/GLSL");
+	/** -Dluka.glslPrograms=false or ASTATINE_GLSL_PROGRAMS=0 keeps other programs failing to link, as before. */
+	private static final boolean TRANSLATE = !"false".equals(System.getProperty("luka.glslPrograms"))
+			&& !"0".equals(System.getenv("ASTATINE_GLSL_PROGRAMS"));
+	private static final Map<Integer, String> SHADER_SOURCES = new HashMap<>();
+	private static final Map<Integer, Integer> SHADER_TYPES = new HashMap<>();
+	private static final Map<Integer, List<Integer>> PROGRAM_SHADERS = new HashMap<>();
+	private static final Map<Integer, Integer> PROGRAM_KINDS = new HashMap<>();
+	private static final Map<Integer, CustomProgram> CUSTOM_PROGRAMS = new HashMap<>();
+	private static final Map<Integer, String> PROGRAM_LOGS = new HashMap<>();
+	private static int nextShader = 1;
+	private static int currentProgram;
+	private static CustomProgram currentCustom;
+	private static boolean customBound;
+
+	public static int glCreateShader(int type) {
+		int id = nextShader++;
+		SHADER_TYPES.put(id, type);
+		return id;
+	}
+
+	public static void glShaderSource(int shader, CharSequence source) {
+		SHADER_SOURCES.put(shader, source.toString());
+	}
+
+	public static void glShaderSource(int shader, CharSequence... sources) {
+		SHADER_SOURCES.put(shader, String.join("\n", sources));
+	}
+
+	public static void glShaderSource(int shader, ByteBuffer source) {
+		byte[] bytes = new byte[source.remaining()];
+		source.duplicate().get(bytes);
+		SHADER_SOURCES.put(shader, new String(bytes, java.nio.charset.StandardCharsets.UTF_8));
+	}
+
+	public static void glDeleteShader(int shader) {
+		SHADER_SOURCES.remove(shader);
+		SHADER_TYPES.remove(shader);
+	}
+
+	public static int glGetShaderi(int shader, int name) {
+		// GL_INFO_LOG_LENGTH: an empty log; GL_COMPILE_STATUS: success, the program is compiled when it is linked
+		return name == 0x8B84 ? 0 : 1;
+	}
+
+	public static String glGetShaderInfoLog(int shader, int maxLength) {
+		return "";
+	}
+
+	public static int glCreateProgram() {
+		int id = nextShader++;
+		PROGRAM_SHADERS.put(id, new ArrayList<>());
+		return id;
+	}
+
+	public static void glAttachShader(int program, int shader) {
+		List<Integer> shaders = PROGRAM_SHADERS.get(program);
+		if (shaders != null) shaders.add(shader);
+	}
+
+	public static void glDetachShader(int program, int shader) {
+		List<Integer> shaders = PROGRAM_SHADERS.get(program);
+		if (shaders != null) shaders.remove(Integer.valueOf(shader));
+	}
+
+	public static void glLinkProgram(int program) {
+		int kind = 0;
+		List<Integer> shaders = PROGRAM_SHADERS.get(program);
+		List<String> vertex = new ArrayList<>(), fragment = new ArrayList<>();
+		if (shaders != null) {
+			for (int shader : shaders) {
+				String source = SHADER_SOURCES.get(shader);
+				if (source == null) continue;
+				if (source.contains("lumaRange")) kind = 1;
+				else if (source.contains("vec3(2.2)) * weight")) kind = 2;
+				else if (source.contains("vec3(1.0 / 2.2)")) kind = 3;
+				Integer type = SHADER_TYPES.get(shader);
+				if (type != null && type == 0x8B31) vertex.add(source); // GL_VERTEX_SHADER
+				else if (type != null && type == 0x8B30) fragment.add(source); // GL_FRAGMENT_SHADER
+			}
+		}
+		PROGRAM_KINDS.put(program, kind);
+		CUSTOM_PROGRAMS.remove(program);
+		PROGRAM_LOGS.remove(program);
+		if (kind != 0) return;
+		if (!TRANSLATE) {
+			PROGRAM_LOGS.put(program, "program is not one of the shaders this renderer provides");
+		} else if (vertex.isEmpty() || fragment.isEmpty()) {
+			PROGRAM_LOGS.put(program, "a program needs a vertex and a fragment shader on this renderer");
+		} else {
+			try {
+				CustomProgram linked = CustomProgram.link(vertex, fragment);
+				CUSTOM_PROGRAMS.put(program, linked);
+				PROGRAM_LOG.info("GLSL program {} runs as Vulkan program {} (uniforms {})", program, linked.id, linked.uniformNames());
+			} catch (CustomProgram.LinkException failure) {
+				PROGRAM_LOGS.put(program, failure.getMessage());
+				PROGRAM_LOG.warn("GLSL program {} did not link: {}", program, failure.getMessage());
+			}
+		}
+		if (program == currentProgram) glUseProgram(program);
+	}
+
+	public static int glGetProgrami(int program, int name) {
+		if (name == 0x8B82) { // GL_LINK_STATUS
+			Integer kind = PROGRAM_KINDS.get(program);
+			return kind != null && kind != 0 || CUSTOM_PROGRAMS.containsKey(program) ? 1 : 0;
+		}
+		if (name == 0x8B84) { // GL_INFO_LOG_LENGTH
+			String log = PROGRAM_LOGS.get(program);
+			return log == null ? 0 : log.length() + 1;
+		}
+		return 1;
+	}
+
+	public static void glGetProgramiv(int program, int name, IntBuffer destination) {
+		destination.put(destination.position(), glGetProgrami(program, name));
+	}
+
+	public static String glGetProgramInfoLog(int program, int maxLength) {
+		String log = PROGRAM_LOGS.getOrDefault(program, "");
+		return log.length() > maxLength ? log.substring(0, Math.max(0, maxLength)) : log;
+	}
+
+	public static String glGetProgramInfoLog(int program) {
+		return PROGRAM_LOGS.getOrDefault(program, "");
+	}
+
+	public static void glDeleteProgram(int program) {
+		PROGRAM_SHADERS.remove(program);
+		PROGRAM_KINDS.remove(program);
+		CUSTOM_PROGRAMS.remove(program);
+		PROGRAM_LOGS.remove(program);
+	}
+
+	public static void glUseProgram(int program) {
+		currentProgram = program;
+		CustomProgram custom = CUSTOM_PROGRAMS.get(program);
+		currentCustom = custom;
+		if (custom != null) {
+			GL.program(0);
+			GL.customProgram(custom.id);
+			GL.programData(custom.words, custom.words.length);
+			customBound = true;
+			return;
+		}
+		if (customBound) {
+			GL.customProgram(0);
+			customBound = false;
+		}
+		Integer kind = PROGRAM_KINDS.get(program);
+		GL.program(kind == null ? 0 : kind);
+	}
+
+	public static int glGetUniformLocation(int program, CharSequence name) {
+		String text = name.toString();
+		CustomProgram custom = CUSTOM_PROGRAMS.get(program);
+		if (custom != null) return custom.location(text);
+		if (text.equals("weight") || text.equals("resolution")) return LOCATION_FIRST;
+		return LOCATION_SAMPLER;
+	}
+
+	public static int glGetUniformLocation(int program, ByteBuffer name) {
+		byte[] bytes = new byte[name.remaining()];
+		name.duplicate().get(bytes);
+		int length = 0;
+		while (length < bytes.length && bytes[length] != 0) length++;
+		return glGetUniformLocation(program, new String(bytes, 0, length, java.nio.charset.StandardCharsets.UTF_8));
+	}
+
+	/** Sends the current custom program's uniforms after a change. */
+	private static void uniformsChanged() {
+		GL.programData(currentCustom.words, currentCustom.words.length);
+	}
+
+	public static void glUniform1f(int location, float value) {
+		if (currentCustom != null) {
+			currentCustom.setFloats(location, 1, value);
+			uniformsChanged();
+		} else if (location == LOCATION_FIRST) {
+			GL.programParameters(value, 0f, 0f);
+		}
+	}
+
+	public static void glUniform2f(int location, float x, float y) {
+		if (currentCustom != null) {
+			currentCustom.setFloats(location, 2, x, y);
+			uniformsChanged();
+		} else if (location == LOCATION_FIRST) {
+			GL.programParameters(x, y, 0f);
+		}
+	}
+
+	public static void glUniform3f(int location, float x, float y, float z) {
+		if (currentCustom == null) return;
+		currentCustom.setFloats(location, 3, x, y, z);
+		uniformsChanged();
+	}
+
+	public static void glUniform4f(int location, float x, float y, float z, float w) {
+		if (currentCustom == null) return;
+		currentCustom.setFloats(location, 4, x, y, z, w);
+		uniformsChanged();
+	}
+
+	public static void glUniform1i(int location, int value) {
+		setInts(location, 1, value);
+	}
+
+	public static void glUniform2i(int location, int x, int y) {
+		setInts(location, 2, x, y);
+	}
+
+	public static void glUniform3i(int location, int x, int y, int z) {
+		setInts(location, 3, x, y, z);
+	}
+
+	public static void glUniform4i(int location, int x, int y, int z, int w) {
+		setInts(location, 4, x, y, z, w);
+	}
+
+	private static void setInts(int location, int components, int... values) {
+		if (currentCustom == null) return;
+		currentCustom.setInts(location, components, values, 0, 1);
+		uniformsChanged();
+	}
+
+	private static void setFloatBuffer(int location, int components, FloatBuffer values) {
+		if (currentCustom == null) return;
+		float[] copy = new float[values.remaining()];
+		values.duplicate().get(copy);
+		currentCustom.setFloats(location, components, copy, 0, copy.length / components);
+		uniformsChanged();
+	}
+
+	private static void setIntBuffer(int location, int components, IntBuffer values) {
+		if (currentCustom == null) return;
+		int[] copy = new int[values.remaining()];
+		values.duplicate().get(copy);
+		currentCustom.setInts(location, components, copy, 0, copy.length / components);
+		uniformsChanged();
+	}
+
+	private static void setMatrixBuffer(int location, int size, boolean transpose, FloatBuffer values) {
+		if (currentCustom == null) return;
+		float[] copy = new float[values.remaining()];
+		values.duplicate().get(copy);
+		currentCustom.setMatrices(location, size, transpose, copy, copy.length / (size * size));
+		uniformsChanged();
+	}
+
+	public static void glUniform1(int location, FloatBuffer values) { setFloatBuffer(location, 1, values); }
+
+	public static void glUniform2(int location, FloatBuffer values) { setFloatBuffer(location, 2, values); }
+
+	public static void glUniform3(int location, FloatBuffer values) { setFloatBuffer(location, 3, values); }
+
+	public static void glUniform4(int location, FloatBuffer values) { setFloatBuffer(location, 4, values); }
+
+	public static void glUniform1fv(int location, FloatBuffer values) { setFloatBuffer(location, 1, values); }
+
+	public static void glUniform2fv(int location, FloatBuffer values) { setFloatBuffer(location, 2, values); }
+
+	public static void glUniform3fv(int location, FloatBuffer values) { setFloatBuffer(location, 3, values); }
+
+	public static void glUniform4fv(int location, FloatBuffer values) { setFloatBuffer(location, 4, values); }
+
+	public static void glUniform1(int location, IntBuffer values) { setIntBuffer(location, 1, values); }
+
+	public static void glUniform2i(int location, IntBuffer values) { setIntBuffer(location, 2, values); }
+
+	public static void glUniform3(int location, IntBuffer values) { setIntBuffer(location, 3, values); }
+
+	public static void glUniform4(int location, IntBuffer values) { setIntBuffer(location, 4, values); }
+
+	public static void glUniform1iv(int location, IntBuffer values) { setIntBuffer(location, 1, values); }
+
+	public static void glUniform2iv(int location, IntBuffer values) { setIntBuffer(location, 2, values); }
+
+	public static void glUniform3iv(int location, IntBuffer values) { setIntBuffer(location, 3, values); }
+
+	public static void glUniform4iv(int location, IntBuffer values) { setIntBuffer(location, 4, values); }
+
+	public static void glUniformMatrix2(int location, boolean transpose, FloatBuffer values) { setMatrixBuffer(location, 2, transpose, values); }
+
+	public static void glUniformMatrix3(int location, boolean transpose, FloatBuffer values) { setMatrixBuffer(location, 3, transpose, values); }
+
+	public static void glUniformMatrix4(int location, boolean transpose, FloatBuffer values) { setMatrixBuffer(location, 4, transpose, values); }
+
+	public static void glUniformMatrix2fv(int location, boolean transpose, FloatBuffer values) { setMatrixBuffer(location, 2, transpose, values); }
+
+	public static void glUniformMatrix3fv(int location, boolean transpose, FloatBuffer values) { setMatrixBuffer(location, 3, transpose, values); }
+
+	public static void glUniformMatrix4fv(int location, boolean transpose, FloatBuffer values) { setMatrixBuffer(location, 4, transpose, values); }
+
+	// ---- immediate mode ----
+
+	private static boolean inBegin;
+	private static int beginMode;
+	private static int vertices;
+	private static float currentS;
+	private static float currentT;
+	private static ByteBuffer immediate = ByteBuffer.allocateDirect(1 << 16).order(ByteOrder.nativeOrder());
+	private static int layout = -1;
+
+	private static int layout() {
+		if (layout < 0) {
+			ByteBuffer scratch = ByteBuffer.allocateDirect(4 * 20).order(ByteOrder.nativeOrder());
+			// usage, type, count, index, offset: position, uv, colour, normal (same layout as vanilla POSITION_TEX_COLOR_NORMAL)
+			scratch.putInt(0).putInt(0).putInt(3).putInt(0).putInt(0);
+			scratch.putInt(2).putInt(0).putInt(2).putInt(0).putInt(12);
+			scratch.putInt(1).putInt(1).putInt(4).putInt(0).putInt(20);
+			scratch.putInt(3).putInt(2).putInt(3).putInt(0).putInt(24);
+			layout = Native.registerLayout(MemoryUtil.memAddress0(scratch), 4, STRIDE);
+		}
+		return layout;
+	}
+
+	public static void glBegin(int mode) {
+		inBegin = true;
+		beginMode = mode;
+		vertices = 0;
+		immediate.clear();
+	}
+
+	public static void glEnd() {
+		inBegin = false;
+		if (vertices == 0) return;
+		long source = MemoryUtil.memAddress0(immediate);
+		if (!captureDraw(layout(), beginMode, source, vertices)) {
+			Native.draw(layout(), beginMode, source, vertices);
+		}
+		vertices = 0;
+	}
+
+	private static void vertex(float x, float y, float z) {
+		if (!inBegin) return;
+		if (immediate.remaining() < STRIDE) {
+			ByteBuffer larger = ByteBuffer.allocateDirect(immediate.capacity() * 2).order(ByteOrder.nativeOrder());
+			immediate.flip();
+			larger.put(immediate);
+			immediate = larger;
+		}
+		float[] color = GL.currentColor;
+		float[] normal = GL.currentNormal;
+		immediate.putFloat(x).putFloat(y).putFloat(z).putFloat(currentS).putFloat(currentT);
+		immediate.put(unit(color[0])).put(unit(color[1])).put(unit(color[2])).put(unit(color[3]));
+		immediate.put((byte) (normal[0] * 127f)).put((byte) (normal[1] * 127f)).put((byte) (normal[2] * 127f)).put((byte) 0);
+		vertices++;
+	}
+
+	private static byte unit(float value) {
+		return (byte) Math.max(0, Math.min(255, (int) (value * 255f + 0.5f)));
+	}
+
+	public static void glVertex2f(float x, float y) {
+		vertex(x, y, 0f);
+	}
+
+	public static void glVertex2d(double x, double y) {
+		vertex((float) x, (float) y, 0f);
+	}
+
+	public static void glVertex2i(int x, int y) {
+		vertex(x, y, 0f);
+	}
+
+	public static void glVertex3f(float x, float y, float z) {
+		vertex(x, y, z);
+	}
+
+	public static void glVertex3d(double x, double y, double z) {
+		vertex((float) x, (float) y, (float) z);
+	}
+
+	public static void glVertex3i(int x, int y, int z) {
+		vertex(x, y, z);
+	}
+
+	// ---- display lists: geometry only; state calls made while compiling apply immediately ----
+
+	private static final Map<Integer, List<long[]>> LISTS = new HashMap<>();
+	private static int nextList = 1;
+	private static List<long[]> compiling;
+	private static int compilingId;
+	private static boolean compileAndExecute;
+
+	public static int glGenLists(int range) {
+		int first = nextList;
+		nextList += Math.max(1, range);
+		return first;
+	}
+
+	public static void glNewList(int list, int mode) {
+		release(list);
+		compiling = new ArrayList<>(2);
+		compilingId = list;
+		compileAndExecute = mode == 0x1301; // GL_COMPILE_AND_EXECUTE
+	}
+
+	public static void glEndList() {
+		if (compiling == null) return;
+		LISTS.put(compilingId, compiling);
+		compiling = null;
+		if (compileAndExecute) glCallList(compilingId);
+	}
+
+	public static void glCallList(int list) {
+		List<long[]> draws = LISTS.get(list);
+		if (draws == null) return;
+		for (int i = 0, n = draws.size(); i < n; i++) {
+			long[] draw = draws.get(i);
+			Native.drawMesh(draw[0], (int) draw[1]);
+		}
+	}
+
+	public static void glDeleteLists(int list, int range) {
+		for (int i = 0; i < range; i++) release(list + i);
+	}
+
+	private static void release(int list) {
+		List<long[]> draws = LISTS.remove(list);
+		if (draws == null) return;
+		for (long[] draw : draws) GL.releaseMesh(draw[0]);
+	}
+
+	/** While a display list is being compiled, stores the geometry in it and returns true. */
+	public static boolean isCompiling() {
+		return compiling != null;
+	}
+
+	public static boolean captureDraw(int layout, int mode, long source, int count) {
+		if (compiling == null) return false;
+		compiling.add(new long[]{Native.uploadMesh(layout, source, count), mode});
+		return true;
+	}
+}

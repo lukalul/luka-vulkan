@@ -1,0 +1,17 @@
+The luka Vulkan renderer (a fork of Astatine) is licensed under the GNU Affero General Public License v3.0 only; see
+LICENSE.md. It contains or builds against the following third-party code, under their own licences.
+
+Statically linked into the native library (natives/*/astatine.dll, libastatine.so):
+
+glslang (https://github.com/KhronosGroup/glslang), Copyright (c) The Khronos Group Inc. and contributors
+  Fetched at build time (tag vulkan-sdk-1.4.357.0), not stored in this repository.
+  License: several licenses depending on the file (BSD-3-Clause, BSD-2-Clause, Apache-2.0, MIT and others); see
+  third_party_licenses/glslang/LICENSE.txt and the other files in third_party_licenses/glslang/. The same texts ship in
+  the jar under licenses/glslang/.
+
+Vulkan headers (https://github.com/KhronosGroup/Vulkan-Headers), Copyright (c) The Khronos Group Inc.
+  From the Vulkan SDK at build time.
+  License: Apache License 2.0 or MIT; see third_party_licenses/Apache-2.0.txt and third_party_licenses/MIT.txt.
+
+Not bundled; needed at run time and downloaded separately: Fabric Loader, Fabric Language Kotlin, pylon (SDL3), LWJGL,
+and Minecraft itself.
