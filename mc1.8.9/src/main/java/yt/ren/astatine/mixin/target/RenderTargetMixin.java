@@ -197,6 +197,7 @@ public abstract class RenderTargetMixin implements FramebufferHolder {
 	@Redirect(method = "destroyBuffers", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/render/platform/GLX;deleteFramebuffers(I)V"))
 	private void astatine$deleteFramebuffers(int framebuffer) {
 		if (this.astatine$framebuffer != 0L) {
+			yt.ren.astatine.compat.GLCompat.framebufferReleased(this.astatine$framebuffer);
 			Native.framebufferRelease(this.astatine$framebuffer);
 			this.astatine$framebuffer = 0L;
 		}

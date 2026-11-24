@@ -424,6 +424,22 @@ public final class GLCompat {
 		return id;
 	}
 
+	/**
+	 * luka: a render target's renderer framebuffer is about to be freed (the game resizes or goes fullscreen and makes a
+	 * new one). Forget its id, and stop using it as the main framebuffer: a read of framebuffer 0 would otherwise copy
+	 * from freed memory. The next target the game creates, its new main one, takes over.
+	 */
+	public static void framebufferReleased(long handle) {
+		if (handle == 0L) return;
+		Integer id = FRAMEBUFFER_IDS.remove(handle);
+		if (id != null) {
+			Fbo fbo = FRAMEBUFFERS.remove(id);
+			if (fbo != null && fbo == boundFbo) boundFbo = null;
+			if (fbo != null && fbo == readFbo) readFbo = null;
+		}
+		if (handle == mainFramebuffer) mainFramebuffer = 0L;
+	}
+
 	private static int currentFramebufferId() {
 		return framebufferId(GL.framebufferValue());
 	}
@@ -486,6 +502,7 @@ public final class GLCompat {
 		}
 		if (fbo.handle != 0L) {
 			FRAMEBUFFER_IDS.remove(fbo.handle);
+			if (fbo.handle == mainFramebuffer) mainFramebuffer = 0L;
 			Native.framebufferRelease(fbo.handle);
 		}
 		if (fbo.color != 0 && TEXTURES.containsKey(fbo.color)) TextureNames.remove(fbo.color);
