@@ -17,6 +17,7 @@
 #include "vulkan/memory.h"
 #include "vulkan/render_pass.h"
 #include "vulkan/dxgi_presenter.h"
+#include "vulkan/offscreen_presenter.h"
 #include "vulkan/swapchain.h"
 
 #include <algorithm>
@@ -41,16 +42,23 @@ namespace at {
     void Renderer::initialize(const WindowSystem &system, bool validation, std::string cacheFile) {
         if (instance) fail("Renderer is already initialized");
         windowSystem = system;
-        PFN_vkGetInstanceProcAddr getInstanceProcAddr = system.getInstanceProcAddr();
-        if (!getInstanceProcAddr) fail("SDL has no Vulkan loader");
-        u32 count = 0;
-        const char *const*names = system.getInstanceExtensions(&count);
-        if (!names) fail("SDL has no Vulkan support");
-        std::vector<std::string> extensions(names, names + count);
+        // luka: headless (no surface functions given): no window to draw into, frames go to offscreen images
+        bool headless = !system.createSurface;
+        PFN_vkGetInstanceProcAddr getInstanceProcAddr = headless ? loadVulkanLoader() : system.getInstanceProcAddr();
+        if (!getInstanceProcAddr) fail(headless ? "No Vulkan loader (vulkan-1 / libvulkan.so.1)" : "SDL has no Vulkan loader");
+        std::vector<std::string> extensions;
+        if (!headless) {
+            u32 count = 0;
+            const char *const*names = system.getInstanceExtensions(&count);
+            if (!names) fail("SDL has no Vulkan support");
+            extensions.assign(names, names + count);
+        }
         vulkanInstance = std::make_unique<Instance>(getInstanceProcAddr, extensions, validation);
-        if (!system.createSurface(system.window, vulkanInstance->handle, nullptr, &windowSurface))
-            fail(
-                "Unable to create a Vulkan surface");
+        if (headless) {
+            log::info("Headless: no window surface");
+        } else if (!system.createSurface(system.window, vulkanInstance->handle, nullptr, &windowSurface)) {
+            fail("Unable to create a Vulkan surface");
+        }
         new Renderer(windowSurface, system, std::move(cacheFile));
         instance->startThread();
     }
@@ -69,7 +77,8 @@ namespace at {
     }
 
     static std::unique_ptr<Presenter> createPresenter(const Device &device, VkSurfaceKHR surface,
-                                                      const WindowSystem &system) {
+                                                      const WindowSystem &system, MemoryAllocator &allocator) {
+        if (surface == VK_NULL_HANDLE) return std::make_unique<OffscreenPresenter>(device, allocator); // luka: headless
 #ifdef _WIN32
         // The plain Vulkan swapchain is the default. ASTATINE_PRESENTER=dxgi presents through a DXGI flip swapchain
         // instead, which is what Windows needs to give a borderless window its own overlay plane. That path used to
@@ -137,7 +146,7 @@ namespace at {
         offscreenFloatPass = std::make_unique<RenderPassType>(device, RenderPassType::Kind::Offscreen, 3,
                                                               VK_FORMAT_R16G16B16A16_SFLOAT,
                                                               VK_FORMAT_UNDEFINED);
-        presenter = createPresenter(device, surfaceHandle, system);
+        presenter = createPresenter(device, surfaceHandle, system, *context.allocator);
         surfacePass = std::make_unique<RenderPassType>(device, RenderPassType::Kind::Surface, 2, presenter->format,
                                                        device.depthFormat, presenter->layout);
         surface = std::make_unique<SurfaceTarget>(device, *context.allocator, system.window, system.windowSize,
@@ -148,6 +157,7 @@ namespace at {
         directAllowed = !directChoice || std::strcmp(directChoice, "0") != 0;
         if (const char *keep = std::getenv("ASTATINE_DIRECT_KEEP_MS")) {
             directKeepNanos = static_cast<u64>(std::strtoull(keep, nullptr, 10)) * 1'000'000;
+            directKeepDefault = directKeepNanos.load();
         }
         RenderPassType *passes[3] = {offscreenDepthPass.get(), offscreenColorPass.get(), surfacePass.get()};
         context.pipelines->prewarm(layouts, passes);
@@ -271,7 +281,8 @@ namespace at {
             directHold--;
             next = nullptr;
         }
-        if (!directAllowed || externalPass || directBlocked.load(std::memory_order_relaxed)) next = nullptr;
+        if (!directAllowed || externalPass || directBlocked.load(std::memory_order_relaxed) ||
+            replayRendering.load(std::memory_order_relaxed)) next = nullptr;
         if (next && (next->width() != surface->width() || next->height() != surface->height())) next = nullptr;
         // A picture that is still bound as a texture can be sampled without being bound again
         for (int unit = 0; next && unit < RenderState::UNITS; unit++) {
@@ -910,7 +921,7 @@ namespace at {
             // its image already belongs to the screen. So the picture is brought up to date at the end of a frame
             // whenever it is older than ASTATINE_DIRECT_KEEP_MS (4 ms by default). Below 250 FPS that is every
             // frame; at thousands of frames a second it is one frame in many and costs little.
-            if (prof::now() - directKeptAt >= directKeepNanos) directCopyBack();
+            if (prof::now() - directKeptAt >= directKeepNanos.load(std::memory_order_relaxed)) directCopyBack();
             return true;
         }
         if (target != surface.get() || !source || !source->color || !surface->blitTarget()) return false;

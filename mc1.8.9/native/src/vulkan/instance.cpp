@@ -65,7 +65,8 @@ namespace at {
         if (portability) extensions.push_back(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
         if (properties2) extensions.push_back(VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME);
 #ifdef _WIN32
-        if (fullScreenExclusiveOffWanted() && hasInstanceExtension("VK_KHR_get_surface_capabilities2")) {
+        if (!windowExtensions.empty() && fullScreenExclusiveOffWanted() &&
+            hasInstanceExtension("VK_KHR_get_surface_capabilities2")) {
             extensions.push_back("VK_KHR_get_surface_capabilities2");
             surfaceCapabilities2Enabled = true;
         }

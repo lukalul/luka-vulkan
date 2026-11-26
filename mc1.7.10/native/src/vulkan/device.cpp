@@ -31,6 +31,7 @@ namespace at {
         vkGetPhysicalDeviceQueueFamilyProperties(device, &count, families.data());
         for (uint32_t i = 0; i < count; i++) {
             if (!(families[i].queueFlags & VK_QUEUE_GRAPHICS_BIT)) continue;
+            if (surface == VK_NULL_HANDLE) return static_cast<int>(i); // luka: headless, nothing to present to
             VkBool32 supported = VK_FALSE;
             vkGetPhysicalDeviceSurfaceSupportKHR(device, i, surface, &supported);
             if (supported) return static_cast<int>(i);
@@ -46,7 +47,8 @@ namespace at {
         VkPhysicalDevice best = VK_NULL_HANDLE;
         int bestScore = -1;
         for (VkPhysicalDevice candidate: devices) {
-            if (presentFamily(candidate, surface) < 0 || !hasExtension(candidate, VK_KHR_SWAPCHAIN_EXTENSION_NAME))
+            if (presentFamily(candidate, surface) < 0 ||
+                (surface != VK_NULL_HANDLE && !hasExtension(candidate, VK_KHR_SWAPCHAIN_EXTENSION_NAME)))
                 continue;
             VkPhysicalDeviceProperties properties;
             vkGetPhysicalDeviceProperties(candidate, &properties);
@@ -164,7 +166,8 @@ namespace at {
         if (!supported.samplerAnisotropy) maxAnisotropy = 1.0f;
         features.fillModeNonSolid = supported.fillModeNonSolid;
 
-        std::vector extensions{VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+        std::vector<const char *> extensions;
+        if (surface != VK_NULL_HANDLE) extensions.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
 #ifdef _WIN32
         if (fullScreenExclusiveOffWanted() && surfaceCapabilities2Enabled &&
             hasExtension(physical, "VK_EXT_full_screen_exclusive")) {

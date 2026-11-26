@@ -37,13 +37,14 @@ namespace at {
     X(vkGetPhysicalDeviceImageFormatProperties) \
     X(vkEnumerateDeviceExtensionProperties) \
     X(vkCreateDevice) \
-    X(vkGetDeviceProcAddr) \
+    X(vkGetDeviceProcAddr)
+
+// luka: the window functions are optional, a headless game (no window) has no surface extension
+#define AT_VK_OPTIONAL_INSTANCE_FUNCTIONS(X) \
     X(vkGetPhysicalDeviceSurfaceSupportKHR) \
     X(vkGetPhysicalDeviceSurfaceCapabilitiesKHR) \
     X(vkGetPhysicalDeviceSurfaceFormatsKHR) \
-    X(vkGetPhysicalDeviceSurfacePresentModesKHR)
-
-#define AT_VK_OPTIONAL_INSTANCE_FUNCTIONS(X) \
+    X(vkGetPhysicalDeviceSurfacePresentModesKHR) \
     X(vkGetPhysicalDeviceFeatures2KHR) \
     X(vkGetPhysicalDeviceProperties2KHR) \
     X(vkCreateDebugUtilsMessengerEXT) \
@@ -138,14 +139,15 @@ namespace at {
     X(vkCmdResetQueryPool) \
     X(vkCmdWriteTimestamp) \
     X(vkCmdBeginRenderPass) \
-    X(vkCmdEndRenderPass) \
+    X(vkCmdEndRenderPass)
+
+// luka: the swapchain functions are optional, a headless game (no window) has no swapchain extension
+#define AT_VK_OPTIONAL_DEVICE_FUNCTIONS(X) \
     X(vkCreateSwapchainKHR) \
     X(vkDestroySwapchainKHR) \
     X(vkGetSwapchainImagesKHR) \
     X(vkAcquireNextImageKHR) \
-    X(vkQueuePresentKHR)
-
-#define AT_VK_OPTIONAL_DEVICE_FUNCTIONS(X) \
+    X(vkQueuePresentKHR) \
     X(vkCmdPushDescriptorSetKHR) \
     X(vkCmdDrawMultiEXT) \
     X(vkCmdDrawMultiIndexedEXT) \

@@ -100,6 +100,12 @@ namespace at {
         static Renderer &get() { return *instance; }
         static bool ready() { return instance != nullptr; }
 
+        // luka: see Native.setReplayRendering
+        void setReplayRendering(bool on) {
+            replayRendering.store(on, std::memory_order_relaxed);
+            directKeepNanos.store(on ? 0 : directKeepDefault);
+        }
+
         static const Instance &vulkan();
 
         static void initialize(const WindowSystem &system, bool validation, std::string cacheFile);
@@ -470,12 +476,16 @@ namespace at {
         u32 frameBlits = 0;
         // When the picture was last brought up to date from the window, and how often that happens (see blitToSurface)
         u64 directKeptAt = 0;
-        u64 directKeepNanos = 4'000'000;
+        // luka: atomic, Native.setDirectKeep changes it from the game thread (0 while SubFrame renders a replay)
+        std::atomic<u64> directKeepNanos{4'000'000};
+        u64 directKeepDefault = 4'000'000;
         bool directAllowed = true;
 
     public:
         // Set once raw handles of a framebuffer leave the renderer: its picture can then be used behind our back
         std::atomic<bool> directBlocked{false};
+        // luka: SubFrame is rendering a replay (no direct drawing: the frame it reads back must be the one just drawn)
+        std::atomic<bool> replayRendering{false};
         // Whether a frame can end up drawn straight into the window (readers of the game's picture ask this)
         [[nodiscard]] bool directPossible() const { return directAllowed && !directBlocked.load(std::memory_order_relaxed); }
 

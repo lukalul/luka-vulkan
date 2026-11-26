@@ -31,6 +31,10 @@ object Native {
     @JvmStatic
     external fun setVsync(enabled: Boolean)
 
+    /** luka: SubFrame renders a replay (no direct drawing into the window meanwhile). */
+    @JvmStatic
+    external fun setReplayRendering(on: Boolean)
+
     @JvmStatic
     external fun beginCapture()
 

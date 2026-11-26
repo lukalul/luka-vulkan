@@ -76,6 +76,13 @@ AT_EXPORT(void, endCapture)(JNIEnv *env, jclass) {
     jvm::handled(env, [&] { Renderer::get().command(op::END_CAPTURE, op::Flag{0, 0}); });
 }
 
+// luka: SubFrame renders a replay (luka.rendering). It reads every frame back right after drawing it; with the frame
+// drawn straight into the window, the game's framebuffer held the frame before (a render ran one frame late, or now and
+// then repeated a frame). So no direct drawing while it renders.
+AT_EXPORT(void, setReplayRendering)(JNIEnv *env, jclass, jboolean on) {
+    jvm::handled(env, [&] { Renderer::get().setReplayRendering(on); });
+}
+
 AT_EXPORT(void, setVsync)(JNIEnv *env, jclass, jboolean enabled) {
     jvm::handled(env, [&] { Renderer::get().command(op::SET_VSYNC, op::Flag{enabled ? 1u : 0u, 0}); });
 }

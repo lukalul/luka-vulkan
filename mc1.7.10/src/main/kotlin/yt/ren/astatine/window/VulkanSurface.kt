@@ -24,17 +24,20 @@ class VulkanSurface : GpuSurface {
         NativeLoader.load()
         locateVulkanLibrary()
         MainThread.run { window = createSdlWindow(title, width, height, resizable) }
+        if (Headless.enabled) println("[astatine] headless: SDL video driver ${SDL_GetCurrentVideoDriver()}, no Vulkan surface")
         val sdl = SDL.getLibrary()
         val cache = FabricLoader.getInstance().gameDir.resolve("astatine").resolve("pipelines.bin")
+        // luka: headless passes no surface functions; the native side then makes no surface and loads Vulkan itself
+        val headless = Headless.enabled
         MainThread.run {
             Native.initialize(
                 window,
-                sdl.getFunctionAddress("SDL_Vulkan_GetInstanceExtensions"),
-                sdl.getFunctionAddress("SDL_Vulkan_CreateSurface"),
-                sdl.getFunctionAddress("SDL_Vulkan_DestroySurface"),
-                sdl.getFunctionAddress("SDL_Vulkan_GetVkGetInstanceProcAddr"),
+                if (headless) 0L else sdl.getFunctionAddress("SDL_Vulkan_GetInstanceExtensions"),
+                if (headless) 0L else sdl.getFunctionAddress("SDL_Vulkan_CreateSurface"),
+                if (headless) 0L else sdl.getFunctionAddress("SDL_Vulkan_DestroySurface"),
+                if (headless) 0L else sdl.getFunctionAddress("SDL_Vulkan_GetVkGetInstanceProcAddr"),
                 sdl.getFunctionAddress("SDL_GetWindowSizeInPixels"),
-                SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, 0L),
+                if (headless) 0L else SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, 0L),
                 java.lang.Boolean.getBoolean("astatine.validation"),
                 cache.toAbsolutePath().toString(),
             )
@@ -48,7 +51,16 @@ class VulkanSurface : GpuSurface {
 
     override fun releaseCurrent() {}
 
+    /** luka: luka.rendering as last seen (SubFrame sets it while it renders a replay). */
+    private var rendering = false
+
     override fun swapBuffers() {
+        // a replay render reads every frame right after it is drawn: no reusing an older copy of the window then
+        val now = System.getProperty("luka.rendering") != null
+        if (now != rendering) {
+            rendering = now
+            Native.setReplayRendering(now)
+        }
         Native.present()
     }
 
@@ -83,7 +95,7 @@ class VulkanSurface : GpuSurface {
             SDL_SetNumberProperty(properties, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, width.toLong())
             SDL_SetNumberProperty(properties, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, height.toLong())
             SDL_SetStringProperty(properties, SDL_PROP_WINDOW_CREATE_TITLE_STRING, title)
-            SDL_SetBooleanProperty(properties, SDL_PROP_WINDOW_CREATE_VULKAN_BOOLEAN, true)
+            SDL_SetBooleanProperty(properties, SDL_PROP_WINDOW_CREATE_VULKAN_BOOLEAN, !Headless.enabled)
             SDL_SetBooleanProperty(properties, SDL_PROP_WINDOW_CREATE_HIDDEN_BOOLEAN, true)
             SDL_SetBooleanProperty(properties, SDL_PROP_WINDOW_CREATE_RESIZABLE_BOOLEAN, resizable)
             SDL_SetBooleanProperty(
