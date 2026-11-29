@@ -122,6 +122,16 @@ public final class ShaderpackApi {
 		return null;
 	}
 
+	/** luka: reloads the selected pack at the start of the next frame (pack settings changed, see ShaderpackOptions). */
+	static void requestReload() {
+		applyError = null;
+		error = null;
+
+		if (Shaderpacks.isInitialized() && current() != null) {
+			pending = true;
+		}
+	}
+
 	/** True when a pack is loaded and its pipeline is the one drawing the world (false until a world is drawn with it). */
 	public static boolean active() {
 		return Shaderpacks.isActive();
