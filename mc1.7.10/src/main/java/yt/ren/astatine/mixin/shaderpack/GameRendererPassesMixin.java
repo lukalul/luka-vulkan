@@ -110,7 +110,12 @@ public abstract class GameRendererPassesMixin {
 
 	@Inject(method = "renderWorld", at = @At("RETURN"))
 	private void astatine$endShaderpackWorld(float tickDelta, long renderTimeLimit, CallbackInfo callback) {
+		boolean world = Shaderpacks.isWorldActive();
 		Shaderpacks.endWorld();
+
+		if (world) {
+			yt.ren.astatine.shaderpack.NameTags.drawRecorded(tickDelta);
+		}
 	}
 
 	@Inject(method = "renderSnowAndRain", at = @At("HEAD"), cancellable = true)

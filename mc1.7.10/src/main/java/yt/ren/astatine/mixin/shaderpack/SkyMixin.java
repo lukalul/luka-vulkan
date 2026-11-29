@@ -74,7 +74,9 @@ public abstract class SkyMixin {
 		if (!Shaderpacks.isWorldActive()) {
 			return original.call(tesselator);
 		}
-		return astatine$draw(tesselator, original, WorldRenderingPhase.VOID, true);
+		// luka: the dark box under the horizon (with the dark sky disc) became a big flat dark-blue plane over the world
+		// with a pack, as in OptiFine; packs draw their own sky below the horizon, so it is left out with one
+		return astatine$draw(tesselator, original, WorldRenderingPhase.VOID, false);
 	}
 
 	@WrapOperation(method = "renderSky", at = @At(value = "INVOKE", target = "Lorg/lwjgl/opengl/GL11;glCallList(I)V", ordinal = 0))
@@ -103,9 +105,7 @@ public abstract class SkyMixin {
 			original.call(list);
 			return;
 		}
-		Shaderpacks.phase(WorldRenderingPhase.VOID);
-		original.call(list);
-		Shaderpacks.phase(WorldRenderingPhase.SKY);
+		// luka: the dark sky disc under the horizon, see astatine$drawVoid
 	}
 
 	@WrapOperation(method = "renderSky", at = @At(value = "INVOKE", target = "Lorg/lwjgl/opengl/GL11;glCallList(I)V", ordinal = 3))

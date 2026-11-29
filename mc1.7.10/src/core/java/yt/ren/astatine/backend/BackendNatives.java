@@ -87,6 +87,8 @@ public final class BackendNatives {
 
 	public static native void mainTargetAccess(long texture, boolean general);
 
+	public static native boolean copyDepthToFramebuffer(long texture, long framebuffer);
+
 	public static native void synchronize(long records, int count, int defaultStage);
 
 	public static native long resourceSetsCreate(long descriptors, int count, int capacity, int setIndex, long uniformSize);

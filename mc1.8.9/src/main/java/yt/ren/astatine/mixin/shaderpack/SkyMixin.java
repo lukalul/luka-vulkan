@@ -52,7 +52,9 @@ public abstract class SkyMixin {
 
 	@Redirect(method = "renderSky", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/render/vertex/Tesselator;end()V", ordinal = 3))
 	private void astatine$drawVoid(Tesselator tesselator) {
-		astatine$draw(tesselator, WorldRenderingPhase.VOID, true);
+		// luka: the dark box under the horizon (with the dark sky disc below) became a big flat dark-blue plane over the
+		// world with a pack, as in OptiFine; packs draw their own sky below the horizon, so it is left out with one
+		astatine$draw(tesselator, WorldRenderingPhase.VOID, !Shaderpacks.isWorldActive());
 	}
 
 	@Redirect(method = "renderSky", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/render/vertex/VertexBuffer;draw(I)V"))
@@ -73,6 +75,10 @@ public abstract class SkyMixin {
 		}
 
 		if (buffer != this.lightSkyBuffer) {
+			if (Shaderpacks.isWorldActive()) {
+				return; // luka: the dark sky disc under the horizon, see astatine$drawVoid
+			}
+
 			Shaderpacks.phase(WorldRenderingPhase.VOID);
 			buffer.draw(mode);
 			Shaderpacks.phase(WorldRenderingPhase.SKY);
@@ -80,6 +86,13 @@ public abstract class SkyMixin {
 		}
 
 		buffer.draw(mode);
+	}
+
+	@Redirect(method = "renderSky", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/render/platform/GlStateManager;callList(I)V", ordinal = 2))
+	private void astatine$skipDarkSkyList(int list) {
+		if (!Shaderpacks.isWorldActive()) {
+			GlStateManager.callList(list);
+		}
 	}
 
 	@Redirect(method = "renderSky", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/render/platform/GlStateManager;callList(I)V", ordinal = 3))

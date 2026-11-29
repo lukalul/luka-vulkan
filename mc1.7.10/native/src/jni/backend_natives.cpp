@@ -407,6 +407,218 @@ AT_GPU(void, mainTargetAccess)(JNIEnv *env, jclass, jlong texture, jboolean gene
     jvm::handled(env, [&] { encoder::mainTargetAccess(pointer<backend::Texture>(texture), general); });
 }
 
+// luka: when the game depth and the pack depth differ in format (the game keeps its own depth format, the pack uses D32),
+// the copy is a fullscreen pass that reads the pack depth and writes gl_FragDepth. Only runs while a pack draws name tags.
+namespace {
+    struct DepthCopyPass {
+        VkFormat format = VK_FORMAT_UNDEFINED;
+        VkPipeline pipeline = VK_NULL_HANDLE;
+        VkPipelineLayout layout = VK_NULL_HANDLE;
+        VkDescriptorSetLayout setLayout = VK_NULL_HANDLE;
+        VkSampler sampler = VK_NULL_HANDLE;
+    };
+
+    DepthCopyPass depthCopy;
+
+    bool prepareDepthCopy(Backend &backend, VkFormat format) {
+        if (depthCopy.pipeline && depthCopy.format == format) return true;
+        if (!vkCmdPushDescriptorSetKHR) return false;
+        VkDevice device = backend.device.handle;
+        if (!depthCopy.setLayout) {
+            VkDescriptorSetLayoutBinding binding{0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+            VkDescriptorSetLayoutCreateInfo setInfo{.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+            setInfo.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR;
+            setInfo.bindingCount = 1;
+            setInfo.pBindings = &binding;
+            check(vkCreateDescriptorSetLayout(device, &setInfo, nullptr, &depthCopy.setLayout), "vkCreateDescriptorSetLayout");
+            VkPipelineLayoutCreateInfo layoutInfo{.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+            layoutInfo.setLayoutCount = 1;
+            layoutInfo.pSetLayouts = &depthCopy.setLayout;
+            check(vkCreatePipelineLayout(device, &layoutInfo, nullptr, &depthCopy.layout), "vkCreatePipelineLayout");
+            VkSamplerCreateInfo samplerInfo{.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+            samplerInfo.minFilter = VK_FILTER_NEAREST;
+            samplerInfo.magFilter = VK_FILTER_NEAREST;
+            samplerInfo.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+            samplerInfo.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+            samplerInfo.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+            check(vkCreateSampler(device, &samplerInfo, nullptr, &depthCopy.sampler), "vkCreateSampler");
+        }
+        if (depthCopy.pipeline) {
+            VkPipeline old = depthCopy.pipeline;
+            backend.defer([device, old] { vkDestroyPipeline(device, old, nullptr); });
+            depthCopy.pipeline = VK_NULL_HANDLE;
+        }
+        auto vertex = backend.shaders->compileWords(shader_stage::VERTEX, "depth-copy.vsh",
+                                                    "#version 450\nvoid main(){vec2 p=vec2((gl_VertexIndex<<1)&2,gl_VertexIndex&2);"
+                                                    "gl_Position=vec4(p*2.0-1.0,0,1);}\n");
+        auto fragment = backend.shaders->compileWords(shader_stage::FRAGMENT, "depth-copy.fsh",
+                                                      "#version 450\nlayout(set = 0, binding = 0) uniform sampler2D sourceDepth;\n"
+                                                      "void main() { gl_FragDepth = texelFetch(sourceDepth, ivec2(gl_FragCoord.xy), 0).r; }\n");
+        VkShaderModule modules[2] = {createModule(*vertex), createModule(*fragment)};
+        VkPipelineShaderStageCreateInfo stages[2]{};
+        for (u32 i = 0; i < 2; i++) {
+            stages[i].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+            stages[i].stage = i == 0 ? VK_SHADER_STAGE_VERTEX_BIT : VK_SHADER_STAGE_FRAGMENT_BIT;
+            stages[i].module = modules[i];
+            stages[i].pName = "main";
+        }
+        VkPipelineVertexInputStateCreateInfo vertexInput{.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+        VkPipelineInputAssemblyStateCreateInfo assembly{.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
+        assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+        VkPipelineViewportStateCreateInfo viewport{.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
+        viewport.viewportCount = 1;
+        viewport.scissorCount = 1;
+        VkPipelineRasterizationStateCreateInfo raster{.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+        raster.polygonMode = VK_POLYGON_MODE_FILL;
+        raster.cullMode = VK_CULL_MODE_NONE;
+        raster.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+        raster.lineWidth = 1.0f;
+        VkPipelineMultisampleStateCreateInfo multisample{.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
+        multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+        VkPipelineDepthStencilStateCreateInfo depthState{.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+        depthState.depthTestEnable = VK_TRUE;
+        depthState.depthWriteEnable = VK_TRUE;
+        depthState.depthCompareOp = VK_COMPARE_OP_ALWAYS;
+        VkPipelineColorBlendStateCreateInfo colorBlend{.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+        VkDynamicState dynamicStates[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+        VkPipelineDynamicStateCreateInfo dynamic{.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+        dynamic.dynamicStateCount = 2;
+        dynamic.pDynamicStates = dynamicStates;
+        VkGraphicsPipelineCreateInfo info{.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+        info.stageCount = 2;
+        info.pStages = stages;
+        info.pVertexInputState = &vertexInput;
+        info.pInputAssemblyState = &assembly;
+        info.pViewportState = &viewport;
+        info.pRasterizationState = &raster;
+        info.pMultisampleState = &multisample;
+        info.pDepthStencilState = &depthState;
+        info.pColorBlendState = &colorBlend;
+        info.pDynamicState = &dynamic;
+        info.layout = depthCopy.layout;
+        info.renderPass = backend.passes->get(nullptr, 0, format, nullptr, VK_ATTACHMENT_LOAD_OP_LOAD, VK_IMAGE_LAYOUT_GENERAL);
+        VkResult result = vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, nullptr, &depthCopy.pipeline);
+        vkDestroyShaderModule(device, modules[0], nullptr);
+        vkDestroyShaderModule(device, modules[1], nullptr);
+        if (result != VK_SUCCESS) {
+            depthCopy.pipeline = VK_NULL_HANDLE;
+            return false;
+        }
+        depthCopy.format = format;
+        return true;
+    }
+
+    bool drawDepthCopy(Backend &backend, VkCommandBuffer commands, backend::Texture *source, GpuImage &depth) {
+        if (!isDepthFormat(source->format) || !prepareDepthCopy(backend, depth.format)) return false;
+        VkDevice device = backend.device.handle;
+        VkImageViewCreateInfo viewInfo{.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        viewInfo.image = source->image;
+        viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        viewInfo.format = source->format;
+        viewInfo.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
+        VkImageView sourceView;
+        check(vkCreateImageView(device, &viewInfo, nullptr, &sourceView), "vkCreateImageView");
+        VkRenderPass pass = backend.passes->get(nullptr, 0, depth.format, nullptr, VK_ATTACHMENT_LOAD_OP_LOAD, VK_IMAGE_LAYOUT_GENERAL);
+        VkFramebufferCreateInfo framebufferInfo{.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
+        framebufferInfo.renderPass = pass;
+        framebufferInfo.attachmentCount = 1;
+        framebufferInfo.pAttachments = &depth.view;
+        framebufferInfo.width = depth.width;
+        framebufferInfo.height = depth.height;
+        framebufferInfo.layers = 1;
+        VkFramebuffer framebuffer;
+        check(vkCreateFramebuffer(device, &framebufferInfo, nullptr, &framebuffer), "vkCreateFramebuffer");
+        backend.defer([device, sourceView, framebuffer] {
+            vkDestroyFramebuffer(device, framebuffer, nullptr);
+            vkDestroyImageView(device, sourceView, nullptr);
+        });
+
+        SyncAccess access{{true, reinterpret_cast<u64>(source->image)}, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT, false};
+        backend.sync->before(commands, &access, 1);
+        backend::memoryBarrier(commands);
+        VkImageMemoryBarrier barrier{.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+        barrier.srcAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        barrier.dstAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        barrier.oldLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+        barrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+        barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.image = depth.handle;
+        barrier.subresourceRange = {depth.aspect, 0, 1, 0, 1};
+        VkPipelineStageFlags tests = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+        vkCmdPipelineBarrier(commands, tests, tests, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+
+        VkRenderPassBeginInfo begin{.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+        begin.renderPass = pass;
+        begin.framebuffer = framebuffer;
+        begin.renderArea = {{0, 0}, {depth.width, depth.height}};
+        vkCmdBeginRenderPass(commands, &begin, VK_SUBPASS_CONTENTS_INLINE);
+        VkViewport viewport{0, 0, static_cast<float>(depth.width), static_cast<float>(depth.height), 0, 1};
+        vkCmdSetViewport(commands, 0, 1, &viewport);
+        VkRect2D scissor{{0, 0}, {depth.width, depth.height}};
+        vkCmdSetScissor(commands, 0, 1, &scissor);
+        vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, depthCopy.pipeline);
+        VkDescriptorImageInfo image{depthCopy.sampler, sourceView, VK_IMAGE_LAYOUT_GENERAL};
+        VkWriteDescriptorSet write{.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        write.dstBinding = 0;
+        write.descriptorCount = 1;
+        write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        write.pImageInfo = &image;
+        vkCmdPushDescriptorSetKHR(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, depthCopy.layout, 0, 1, &write);
+        vkCmdDraw(commands, 3, 1, 0, 0);
+        vkCmdEndRenderPass(commands);
+
+        barrier.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+        barrier.newLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+        vkCmdPipelineBarrier(commands, tests, tests, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+        backend::memoryBarrier(commands);
+        return true;
+    }
+} // namespace
+
+// luka: copies the shader pack's depth (Iris main depth, kept in GENERAL) into the game framebuffer's depth after the
+// pack's final pass, so luka's own draws after it (name tags) test against the world. Only when both are the same format.
+AT_GPU(jboolean, copyDepthToFramebuffer)(JNIEnv *env, jclass, jlong texture, jlong framebuffer) {
+    return jvm::handled(env, [&]() -> jboolean {
+        auto *source = pointer<backend::Texture>(texture);
+        auto *target = pointer<Framebuffer>(framebuffer);
+        if (!source || !target || !target->depth) return JNI_FALSE;
+        GpuImage &depth = *target->depth;
+        if (depth.width != source->width || depth.height != source->height) return JNI_FALSE;
+        Backend &backend = Backend::get();
+        VkCommandBuffer commands = backend.commands();
+        if (depth.format != source->format) return drawDepthCopy(backend, commands, source, depth) ? JNI_TRUE : JNI_FALSE;
+        SyncAccess access{{true, reinterpret_cast<u64>(source->image)}, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT, false};
+        backend.sync->before(commands, &access, 1);
+        backend::memoryBarrier(commands);
+        VkImageMemoryBarrier barrier{.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+        barrier.srcAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        barrier.oldLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+        barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.image = depth.handle;
+        barrier.subresourceRange = {depth.aspect, 0, 1, 0, 1};
+        vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0,
+                             nullptr, 1, &barrier);
+        VkImageCopy region{};
+        region.srcSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1};
+        region.dstSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1};
+        region.extent = {depth.width, depth.height, 1};
+        vkCmdCopyImage(commands, source->image, VK_IMAGE_LAYOUT_GENERAL, depth.handle, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+        barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        barrier.dstAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        barrier.newLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+        vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT, 0, 0, nullptr, 0,
+                             nullptr, 1, &barrier);
+        backend::memoryBarrier(commands);
+        return JNI_TRUE;
+    });
+}
+
 AT_GPU(void, synchronize)(JNIEnv *env, jclass, jlong records, jint count, jint defaultStage) {
     jvm::handled(env, [&] {
         Backend &backend = Backend::get();

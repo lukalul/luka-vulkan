@@ -21,6 +21,7 @@
     "MinecraftShaderpackMixin",
     "PbrTextureManagerMixin",
     "SimpleTextureAccessor",
+    "LivingNameTagMixin",
     "SkyMixin",
     "TextureAtlasAccessor",
     "TextureAtlasSpriteMixin",

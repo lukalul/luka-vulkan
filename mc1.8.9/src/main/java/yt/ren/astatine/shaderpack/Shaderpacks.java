@@ -317,6 +317,7 @@ public class Shaderpacks {
 		}
 
 		world = true;
+		NameTags.clear(); // luka: tags recorded in a frame that never reached its end are not drawn later
 		CapturedRenderingState.INSTANCE.setFogColor(red, green, blue);
 		DrawIds.reset();
 		IrisPipelines.setSpecial(null); // luka: a special program never carries over from the frame before

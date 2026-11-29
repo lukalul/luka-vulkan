@@ -67,6 +67,15 @@ public final class MainTarget {
 		return get().getColorTexture();
 	}
 
+	/**
+	 * luka: copies the pack's depth (depthtex0, written by the world and the hand) into the game framebuffer's depth, so
+	 * draws after the pack's final pass (name tags) are hidden behind blocks as without a pack. False when it could not.
+	 */
+	public static boolean copyDepthToGame() {
+		get();
+		return depth instanceof AstatineTexture texture && BackendNatives.copyDepthToFramebuffer(texture.handle(), framebuffer);
+	}
+
 	public static void beginAccess() {
 		get();
 

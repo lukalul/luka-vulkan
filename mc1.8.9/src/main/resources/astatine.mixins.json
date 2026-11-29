@@ -28,6 +28,8 @@
     "model.ModelPartMixin",
     "model.PolygonAccessor",
     "shaderpack.ArmorLayerGlintMixin",
+    "shaderpack.LivingNameTagMixin",
+    "shaderpack.NameTagMixin",
     "shaderpack.BeaconRendererMixin",
     "shaderpack.BiomeMixin",
     "shaderpack.BlockEntityRenderDispatcherMixin",
