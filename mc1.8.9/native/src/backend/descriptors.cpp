@@ -78,24 +78,56 @@ namespace at::backend {
         layoutInfo.bindingCount = static_cast<u32>(bindings.size());
         layoutInfo.pBindings = bindings.data();
         check(vkCreateDescriptorSetLayout(device, &layoutInfo, nullptr, &layout), "vkCreateDescriptorSetLayout");
-        std::vector<VkDescriptorPoolSize> sizes;
-        for (auto &[type, total]: counts) sizes.push_back({type, total * capacity});
+        for (auto &[type, total]: counts) poolSizes.push_back({type, total * capacity});
+        pool = makePool();
+        if (pool == VK_NULL_HANDLE) {
+            vkDestroyDescriptorSetLayout(device, layout, nullptr);
+            fail("vkCreateDescriptorPool failed");
+        }
+    }
+
+    VkDescriptorPool ResourceSets::makePool() const {
         VkDescriptorPoolCreateInfo poolInfo{.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
         poolInfo.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
         poolInfo.maxSets = capacity;
-        poolInfo.poolSizeCount = static_cast<u32>(sizes.size());
-        poolInfo.pPoolSizes = sizes.data();
-        VkResult result = vkCreateDescriptorPool(device, &poolInfo, nullptr, &pool);
-        if (result != VK_SUCCESS) {
-            vkDestroyDescriptorSetLayout(device, layout, nullptr);
-            check(result, "vkCreateDescriptorPool");
+        poolInfo.poolSizeCount = static_cast<u32>(poolSizes.size());
+        poolInfo.pPoolSizes = poolSizes.data();
+        VkDescriptorPool made = VK_NULL_HANDLE;
+        if (vkCreateDescriptorPool(device, &poolInfo, nullptr, &made) != VK_SUCCESS) return VK_NULL_HANDLE;
+        return made;
+    }
+
+    // luka: a set from the first pool with room, adding a pool when all are full (at most 64 more, then it fails as before)
+    VkDescriptorSet ResourceSets::allocate(VkDescriptorPool &from) {
+        VkDescriptorSetAllocateInfo allocateInfo{.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+        allocateInfo.descriptorSetCount = 1;
+        allocateInfo.pSetLayouts = &layout;
+        VkDescriptorSet set = VK_NULL_HANDLE;
+        for (size_t i = 0; i <= extraPools.size(); i++) {
+            VkDescriptorPool candidate = i == 0 ? pool : extraPools[i - 1];
+            allocateInfo.descriptorPool = candidate;
+            VkResult result = vkAllocateDescriptorSets(device, &allocateInfo, &set);
+            if (result == VK_SUCCESS) {
+                from = candidate;
+                return set;
+            }
+            if (result != VK_ERROR_OUT_OF_POOL_MEMORY && result != VK_ERROR_FRAGMENTED_POOL) check(result, "vkAllocateDescriptorSets");
         }
+        if (extraPools.size() >= 64) fail("retire completed uniform sets before allocating another");
+        VkDescriptorPool grown = makePool();
+        if (grown == VK_NULL_HANDLE) fail("vkCreateDescriptorPool failed while growing uniform sets");
+        extraPools.push_back(grown);
+        allocateInfo.descriptorPool = grown;
+        check(vkAllocateDescriptorSets(device, &allocateInfo, &set), "vkAllocateDescriptorSets");
+        from = grown;
+        return set;
     }
 
     ResourceSets::~ResourceSets() {
         for (auto &[buffer, snapshot]: persistentSnapshots) delete snapshot;
         for (auto &[key, shared]: cached) delete shared;
         if (pool) vkDestroyDescriptorPool(device, pool, nullptr);
+        for (VkDescriptorPool extra: extraPools) vkDestroyDescriptorPool(device, extra, nullptr);
         if (layout) vkDestroyDescriptorSetLayout(device, layout, nullptr);
     }
 
@@ -188,13 +220,8 @@ namespace at::backend {
             previous = found->second;
             return new Snapshot{this, found->second, std::move(offsets)};
         }
-        if (live == capacity) fail("retire completed uniform sets before allocating another");
-        VkDescriptorSetAllocateInfo allocateInfo{.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-        allocateInfo.descriptorPool = pool;
-        allocateInfo.descriptorSetCount = 1;
-        allocateInfo.pSetLayouts = &layout;
-        VkDescriptorSet set;
-        check(vkAllocateDescriptorSets(device, &allocateInfo, &set), "vkAllocateDescriptorSets");
+        VkDescriptorPool usedPool = VK_NULL_HANDLE;
+        VkDescriptorSet set = allocate(usedPool);
         std::vector<VkDescriptorBufferInfo> bufferInfos(count);
         std::vector<VkDescriptorImageInfo> imageInfos(viewTotal);
         std::vector<VkWriteDescriptorSet> writes;
@@ -229,7 +256,7 @@ namespace at::backend {
         }
         vkUpdateDescriptorSets(device, static_cast<u32>(writes.size()), writes.data(), 0, nullptr);
         live++;
-        auto *shared = new SharedSet{set, key.buffers, key.views, 1};
+        auto *shared = new SharedSet{set, key.buffers, key.views, 1, usedPool};
         cached.emplace(std::move(key), shared);
         previous = shared;
         return new Snapshot{this, shared, std::move(offsets)};
@@ -245,7 +272,7 @@ namespace at::backend {
 
     void ResourceSets::retire(SharedSet *shared) {
         if (--shared->references != 0) return;
-        vkFreeDescriptorSets(device, pool, 1, &shared->handle);
+        vkFreeDescriptorSets(device, shared->pool ? shared->pool : pool, 1, &shared->handle);
         for (auto it = cached.begin(); it != cached.end(); ++it) {
             if (it->second == shared) {
                 cached.erase(it);

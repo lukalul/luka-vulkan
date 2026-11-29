@@ -74,6 +74,7 @@ namespace at::backend {
             std::vector<BufferSlice> buffers;
             std::vector<VkImageView> views;
             u32 references = 1;
+            VkDescriptorPool pool = VK_NULL_HANDLE; // luka: the pool it came from (pools grow, see allocate())
         };
 
     private:
@@ -94,6 +95,10 @@ namespace at::backend {
 
         void retire(SharedSet *shared);
 
+        VkDescriptorSet allocate(VkDescriptorPool &from);
+
+        VkDescriptorPool makePool() const;
+
         VkDevice device;
         u32 capacity;
         u64 uniformSize;
@@ -108,6 +113,10 @@ namespace at::backend {
         u32 viewCount = 0;
         u32 dynamicOffsetCount = 0;
         VkDescriptorPool pool = VK_NULL_HANDLE;
+        // luka: more pools of the same size once `pool` is full. A replay render draws the world once per subframe
+        // inside one frame, so a shader pack's shadow pass can need more sets than one pool holds before they retire.
+        std::vector<VkDescriptorPool> extraPools;
+        std::vector<VkDescriptorPoolSize> poolSizes;
         std::unordered_map<Key, SharedSet *, KeyHash> cached;
         std::unordered_map<VkBuffer, Snapshot *> persistentSnapshots;
         SharedSet *previous = nullptr;

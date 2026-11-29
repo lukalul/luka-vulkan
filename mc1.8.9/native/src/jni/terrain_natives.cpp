@@ -196,6 +196,15 @@ AT_EXPORT(jint, terrainDraw)(JNIEnv *env
     });
 }
 
+// luka: see Terrain::reserveDraw; called by the shader pack path before it binds its terrain pipeline
+AT_EXPORT(void, terrainReserve)(JNIEnv *env, jclass, jint layer) {
+    jvm::handled(env, [&] {
+        Renderer &renderer = Renderer::get();
+        renderer.waitIdle();
+        renderer.terrain->reserveDraw(static_cast<u32>(layer) & 3);
+    });
+}
+
 AT_EXPORT(void, terrainShadowView)(JNIEnv *env, jclass, jlong view, jdouble x, jdouble y, jdouble z) {
     jvm::handled(env, [&] {
         op::TerrainShadowView command{};

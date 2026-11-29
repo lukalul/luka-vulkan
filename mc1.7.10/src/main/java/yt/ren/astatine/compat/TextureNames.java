@@ -37,4 +37,11 @@ public final class TextureNames {
 	public static int current() {
 		return current;
 	}
+
+	/** luka: like {@link #handle} but leaves {@link #current} alone (shader packs look textures up without binding them). */
+	public static long peek(int name) {
+		Long texture = NAMES.get(name);
+		return texture == null ? 0L : texture;
+	}
+
 }

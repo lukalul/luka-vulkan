@@ -1,6 +1,7 @@
 package yt.ren.astatine.mixin.client;
 
 import java.nio.ByteBuffer;
+import net.irisshaders.iris.Iris;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.chat.ChatGui;
 import net.minecraft.client.world.ClientWorld;
@@ -47,6 +48,9 @@ public abstract class MinecraftMixin {
 
 	@Inject(method = "tick", at = @At("HEAD"))
 	private void astatine$handleShaderpackKeys(CallbackInfo callback) {
+		if (Shaderpacks.isInitialized()) {
+			Iris.handleKeybinds((Minecraft) (Object) this);
+		}
 	}
 
 	@Inject(method = "setWorld(Lnet/minecraft/client/world/ClientWorld;Ljava/lang/String;)V", at = @At("TAIL"))

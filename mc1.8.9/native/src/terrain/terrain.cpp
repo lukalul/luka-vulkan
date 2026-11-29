@@ -1110,6 +1110,17 @@ namespace at::terrain {
         shadowView = false;
     }
 
+    // luka: a shader pack binds its terrain pipeline from Java before the draw. If draw()'s own prepare() then had to
+    // flush (the section tables of a frame run out when a replay render draws the world once per subframe), the
+    // command buffer would start again without that pipeline bound and the GPU faults. So the room is made first.
+    void Terrain::reserveDraw(u32 layerIndex) {
+        const std::vector<Section *> &list = shadowView ? shadowLayers[layerIndex] : layerVisible[layerIndex];
+        if (list.empty()) return;
+        u64 tableBytes = sections.size() * sizeof(SectionDraw);
+        u64 maxCommands = list.size() * BUCKETS + 64;
+        renderer.reserveRoom(maxCommands * sizeof(VkDrawIndexedIndirectCommand) + 64 + 4096, tableBytes);
+    }
+
     u32 Terrain::draw(u32 layerIndex) {
         const std::vector<Section *> &list = shadowView ? shadowLayers[layerIndex] : layerVisible[layerIndex];
         const double viewX = shadowView ? shadowX : cameraX;

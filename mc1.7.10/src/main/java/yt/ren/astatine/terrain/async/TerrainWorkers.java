@@ -35,7 +35,10 @@ public final class TerrainWorkers {
 	static final class Job {
 		final int x, y, z, version, epoch;
 		final SectionSnapshot snapshot;
+		/** luka: a shader pack was active when the job was queued (decided on the game thread), see TerrainWorker. */
+		final boolean tagged = yt.ren.astatine.shaderpack.Shaderpacks.isActive();
 		int cameraX, cameraY, cameraZ;
+
 		int[][] expected;
 
 		Job(int x, int y, int z, int version, int epoch, SectionSnapshot snapshot) {

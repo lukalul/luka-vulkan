@@ -3,7 +3,9 @@
 #include <cstdlib>
 
 #include "core/error.h"
+#include "core/log.h"
 #include "vulkan/device.h"
+#include "vulkan/frame.h"
 
 namespace at {
     Swapchain::Swapchain(const Device &device, VkSurfaceKHR surface) : device(device), surface(surface) {
@@ -98,7 +100,15 @@ namespace at {
     int Swapchain::acquire(VkSemaphore semaphore) {
         available = semaphore;
         uint32_t index = 0;
-        VkResult result = vkAcquireNextImageKHR(device.handle, handle, ~0ull, semaphore, VK_NULL_HANDLE, &index);
+        // luka: bounded like the fence waits (waitFence): a window image that never comes back is logged and handled
+        // like an out-of-date swapchain (recreated, the frame is not shown), instead of a game hung without a word
+        const u64 limit = gpuWaitLimitNanos();
+        VkResult result = vkAcquireNextImageKHR(device.handle, handle, limit ? limit : ~0ull, semaphore, VK_NULL_HANDLE, &index);
+        if (result == VK_TIMEOUT || result == VK_NOT_READY) {
+            log::error("No window image became free within %llu ms (vkAcquireNextImageKHR); recreating the swapchain",
+                       static_cast<unsigned long long>(limit / 1000000ull));
+            return -1;
+        }
         if (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR) return static_cast<int>(index);
         if (result == VK_ERROR_OUT_OF_DATE_KHR) return -1;
         throw VulkanError(result, "vkAcquireNextImageKHR");

@@ -10,6 +10,7 @@
 #include "vulkan/device.h"
 
 #include <vector>
+#include "core/log.h"
 
 namespace at::backend::encoder {
     namespace {
@@ -18,6 +19,8 @@ namespace at::backend::encoder {
             std::memcpy(staging.address, source, size);
             return staging;
         }
+
+        u64 externalBegan = 0;
 
         void markExternal(Renderer &renderer, bool inside) {
             renderer.externalPass = inside;
@@ -105,6 +108,19 @@ namespace at::backend::encoder {
         vkCmdSetViewport(commands, 0, 1, &viewport);
         vkCmdSetScissor(commands, 0, 1, &area);
         markExternal(renderer, true);
+        externalBegan = renderer.submitCount();
+        // luka: how to re-open this pass after a mid-frame submit: the same attachments, loaded instead of cleared
+        std::vector<ColorAttachment> keptColors(colors, colors + colorCount);
+        for (ColorAttachment &color: keptColors) color.clear = false;
+        bool keptHasDepth = depth && depth->view;
+        DepthAttachment keptDepth = keptHasDepth ? *depth : DepthAttachment{nullptr, false, 1.0f};
+        keptDepth.clear = false;
+        renderer.externalResume = [keptColors, keptHasDepth, keptDepth, area, viewport](VkCommandBuffer again) {
+            Backend &b = Backend::get();
+            b.passes->begin(again, keptColors.data(), static_cast<u32>(keptColors.size()), keptHasDepth ? &keptDepth : nullptr, area);
+            vkCmdSetViewport(again, 0, 1, &viewport);
+            vkCmdSetScissor(again, 0, 1, &area);
+        };
     }
 
     void endPass(bool world) {
@@ -112,9 +128,13 @@ namespace at::backend::encoder {
         Renderer &renderer = backend.renderer;
         if (!renderer.externalPass) fail("no render pass is open");
         VkCommandBuffer commands = backend.commands();
+        if (renderer.submitCount() != externalBegan && std::getenv("ASTATINE_PASS_DEBUG"))
+            log::warn("external pass %llu..%llu spanned %llu submit(s), resume %s", (unsigned long long) externalBegan, (unsigned long long) renderer.submitCount(), (unsigned long long) (renderer.submitCount() - externalBegan),
+                      renderer.externalResume ? "set" : "missing");
         vkCmdEndRenderPass(commands);
         backend.programs->end();
         markExternal(renderer, false);
+        renderer.externalResume = nullptr;
         if (world) backend.sync->afterWorldPass(commands);
         else memoryBarrier(commands);
     }
@@ -126,6 +146,17 @@ namespace at::backend::encoder {
         backend.sync->afterWorldPass(commands);
         backend.passes->begin(commands, colors, colorCount, depth, area);
         backend.programs->end();
+        // luka: a mid-frame submit re-opens these attachments (this overload loads them)
+        std::vector<TextureView *> keptColors(colors, colors + colorCount);
+        Renderer &renderer = backend.renderer;
+        renderer.externalResume = [keptColors, depth, area](VkCommandBuffer again) {
+            Backend &b = Backend::get();
+            b.passes->begin(again, keptColors.data(), static_cast<u32>(keptColors.size()), depth, area);
+            VkViewport viewport{0, 0, static_cast<float>(area.offset.x + static_cast<i32>(area.extent.width)),
+                                static_cast<float>(area.offset.y + static_cast<i32>(area.extent.height)), 0, 1};
+            vkCmdSetViewport(again, 0, 1, &viewport);
+            vkCmdSetScissor(again, 0, 1, &area);
+        };
     }
 
     void clearColors(TextureView *const *views, u32 count, const float *rgba) {

@@ -2,7 +2,12 @@
 #include "vulkan/frame.h"
 
 #include "core/error.h"
+#include "core/log.h"
 #include "vulkan/device.h"
+
+#include <atomic>
+#include <cstdlib>
+#include <string>
 
 #if defined(_M_X64) || defined(__x86_64__) || defined(_M_IX86) || defined(__i386__)
 #include <immintrin.h>
@@ -12,6 +17,53 @@
 #endif
 
 namespace at {
+    namespace {
+        std::atomic<bool> gpuWaitFailed{false};
+    } // namespace
+
+    u64 gpuWaitLimitNanos() {
+        static const u64 limit = [] {
+            const char *value = std::getenv("ASTATINE_FENCE_TIMEOUT_MS");
+            long long ms = value && *value ? std::atoll(value) : 30000;
+            return ms <= 0 ? 0ull : static_cast<u64>(ms) * 1000000ull;
+        }();
+        return limit;
+    }
+
+    void waitFence(const Device &device, VkFence fence, const char *what) {
+        // The fast path: one ordinary wait, as before. Only a wait that takes over a second goes on below.
+        constexpr u64 SLICE = 1000000000ull;
+        VkResult result = vkWaitForFences(device.handle, 1, &fence, VK_TRUE, SLICE);
+        if (result == VK_SUCCESS) return;
+        if (result != VK_TIMEOUT) check(result, "vkWaitForFences");
+        const u64 limit = gpuWaitFailed.load(std::memory_order_relaxed) ? SLICE : gpuWaitLimitNanos();
+        const u64 started = prof::now() - SLICE;
+        u64 reported = 0;
+        while (true) {
+            u64 waited = prof::now() - started;
+            if (limit && waited >= limit) {
+                gpuWaitFailed.store(true, std::memory_order_relaxed);
+                std::string message = log::format("The GPU did not finish %s within %llu ms (fence never signalled: the device "
+                                                  "is hung or a submission waits for a semaphore that is never signalled)",
+                                                  what, static_cast<unsigned long long>(waited / 1000000ull));
+                log::error("%s", message.c_str());
+                fail(message);
+            }
+            if (waited / 5000000000ull > reported) {
+                reported = waited / 5000000000ull;
+                log::warn("Still waiting for the GPU to finish %s after %llu ms", what,
+                          static_cast<unsigned long long>(waited / 1000000ull));
+            }
+            result = vkWaitForFences(device.handle, 1, &fence, VK_TRUE, SLICE);
+            if (result == VK_SUCCESS) {
+                log::warn("The GPU finished %s after %llu ms", what,
+                          static_cast<unsigned long long>((prof::now() - started) / 1000000ull));
+                return;
+            }
+            if (result != VK_TIMEOUT) check(result, "vkWaitForFences");
+        }
+    }
+
     FrameResources::FrameResources(const Device &device) : device(device) {
         VkCommandPoolCreateInfo poolInfo{.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
         poolInfo.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
@@ -76,7 +128,7 @@ namespace at {
         // thousand frames per second that is most waits. So look at the fence for a short while first.
         // (Looking at the fence for a while before blocking was tried and gained nothing: the wait is the GPU not
         // being done with the frame two back, not a slow wake-up.)
-        check(vkWaitForFences(device.handle, 1, &fence, VK_TRUE, ~0ull), "vkWaitForFences");
+        waitFence(device, fence, "a frame");
         if (prof::enabled && submitNanos) {
             prof::total[prof::SUBMIT_TO_DONE] += prof::now() - submitNanos;
             prof::calls[prof::SUBMIT_TO_DONE]++;

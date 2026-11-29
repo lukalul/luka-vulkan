@@ -9,6 +9,7 @@ import net.minecraft.client.render.vertex.Tesselator;
 import yt.ren.astatine.Native;
 import yt.ren.astatine.memory.Memory;
 import yt.ren.astatine.mixin.async.TesselatorInvoker;
+import yt.ren.astatine.terrain.ShaderTags;
 import yt.ren.astatine.terrain.TerrainRenderer;
 
 /**
@@ -31,6 +32,10 @@ public final class TerrainWorker extends Thread implements CaptureSink, MeshThre
 	private final long counts = Memory.INSTANCE.allocate(LAYERS * 4L);
 	private final long opaque = Memory.INSTANCE.allocate(512L);
 	private int currentLayer = TerrainRenderer.LAYER_SOLID;
+	/** luka, shader packs: tag each block's vertices with the block (see terrain/ShaderTags); off without a pack. */
+	private boolean tagging;
+	private int tag;
+	private int tagFrom;
 
 	TerrainWorker(int slot) {
 		super("Astatine terrain " + slot);
@@ -62,6 +67,11 @@ public final class TerrainWorker extends Thread implements CaptureSink, MeshThre
 
 	@Override
 	public void append(int[] vertices, int ints) {
+		if (tagging) {
+			// the buffer filled up inside a block: its vertices so far go out now
+			ShaderTags.stamp(vertices, tagFrom, ints, tag);
+			tagFrom = 0;
+		}
 		if (ints == 0) return;
 		int layer = currentLayer;
 		long bytes = ints * 4L;
@@ -91,6 +101,9 @@ public final class TerrainWorker extends Thread implements CaptureSink, MeshThre
 		tesselator.begin();
 		tesselator.offset(-minX, -minY, -minZ);
 		currentLayer = TerrainRenderer.LAYER_SOLID;
+		tagging = job.tagged;
+		tagFrom = 0;
+		CaptureSink.Holder holder = tagging ? (CaptureSink.Holder) (Object) tesselator : null;
 		try {
 			for (int pass = 0; pass < 2; pass++) {
 				boolean more = false;
@@ -112,6 +125,10 @@ public final class TerrainWorker extends Thread implements CaptureSink, MeshThre
 							}
 							if (layer != pass) continue;
 							select(tesselator, target(block, pass), minX, minY, minZ);
+							if (holder != null) {
+								tag = ShaderTags.tag(block, view.getBlockMetadata(bx, by, bz), bx - minX, by - minY, bz - minZ);
+								tagFrom = holder.astatine$index();
+							}
 							renderer.tesselateInWorld(block, bx, by, bz);
 							if (block.getRenderType() == 0 && bx == job.cameraX && by == job.cameraY && bz == job.cameraZ) {
 								renderer.setFlipDepth(true);
@@ -119,6 +136,11 @@ public final class TerrainWorker extends Thread implements CaptureSink, MeshThre
 								renderer.tesselateInWorld(block, bx, by, bz);
 								renderer.setFlipDepth(false);
 								renderer.setRenderFaceAlways(false);
+							}
+							if (holder != null) {
+								int index = holder.astatine$index();
+								ShaderTags.stamp(holder.astatine$vertices(), tagFrom, index, tag);
+								tagFrom = index;
 							}
 						}
 					}
@@ -128,6 +150,7 @@ public final class TerrainWorker extends Thread implements CaptureSink, MeshThre
 		} finally {
 			tesselator.end();
 			tesselator.offset(0.0, 0.0, 0.0);
+			tagging = false;
 		}
 		return opaqueCount;
 	}
@@ -221,5 +244,7 @@ public final class TerrainWorker extends Thread implements CaptureSink, MeshThre
 		currentLayer = layer;
 		tesselator.begin();
 		tesselator.offset(-minX, -minY, -minZ);
+		tagFrom = 0;
 	}
+
 }

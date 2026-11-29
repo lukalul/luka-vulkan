@@ -13,6 +13,8 @@ import net.minecraft.util.math.MathHelper
 import net.minecraft.world.WorldRegion
 import yt.ren.astatine.Native
 import yt.ren.astatine.memory.Memory
+import yt.ren.astatine.shaderpack.Shaderpacks
+import yt.ren.astatine.terrain.async.CaptureSink
 
 /**
  * Meshes one chunk section by running the game's block renderer into the Tesselator, the way 1.7.10's RenderChunk
@@ -40,9 +42,19 @@ object SectionCapture {
 
     private var currentLayer = TerrainRenderer.LAYER_SOLID
 
+    /** luka, shader packs: tag each block's vertices with the block (see [ShaderTags]); off without a pack. */
+    private var tagging = false
+    private var tag = 0
+    private var tagFrom = 0
+
     /** Called from the Tesselator.end() mixin, with the vanilla int[] vertex buffer. */
     @JvmStatic
     fun append(vertices: IntArray, ints: Int) {
+        if (tagging) {
+            // the buffer filled up inside a block: its vertices so far go out now
+            ShaderTags.stamp(vertices, tagFrom, ints, tag)
+            tagFrom = 0
+        }
         if (ints == 0) return
         val layer = currentLayer
         val bytes = ints * 4L
@@ -104,6 +116,9 @@ object SectionCapture {
             tesselator.begin()
             tesselator.offset(-minX.toDouble(), -minY.toDouble(), -minZ.toDouble())
             currentLayer = TerrainRenderer.LAYER_SOLID
+            tagging = Shaderpacks.isActive()
+            tagFrom = 0
+            val holder = if (tagging) (tesselator as Any) as CaptureSink.Holder else null
             active = true
             try {
                 for (pass in 0 until 2) {
@@ -133,6 +148,10 @@ object SectionCapture {
                                 }
                                 if (layer != pass) continue
                                 select(tesselator, target(block, pass), minX, minY, minZ)
+                                if (holder != null) {
+                                    tag = ShaderTags.tag(block, region.getBlockMetadata(bx, by, bz), bx - minX, by - minY, bz - minZ)
+                                    tagFrom = holder.`astatine$index`()
+                                }
                                 renderer.tesselateInWorld(block, bx, by, bz)
                                 if (block.renderType == 0 && bx == cameraX && by == cameraY && bz == cameraZ) {
                                     renderer.setFlipDepth(true)
@@ -140,6 +159,11 @@ object SectionCapture {
                                     renderer.tesselateInWorld(block, bx, by, bz)
                                     renderer.setFlipDepth(false)
                                     renderer.setRenderFaceAlways(false)
+                                }
+                                if (holder != null) {
+                                    val index = holder.`astatine$index`()
+                                    ShaderTags.stamp(holder.`astatine$vertices`(), tagFrom, index, tag)
+                                    tagFrom = index
                                 }
                             }
                         }
@@ -150,6 +174,7 @@ object SectionCapture {
                 tesselator.end()
                 tesselator.offset(0.0, 0.0, 0.0)
                 active = false
+                tagging = false
             }
         }
         return opaqueCount
@@ -167,6 +192,8 @@ object SectionCapture {
         tesselator.end()
         currentLayer = layer
         tesselator.begin()
+        tagFrom = 0
+
         tesselator.offset(-minX.toDouble(), -minY.toDouble(), -minZ.toDouble())
     }
 }

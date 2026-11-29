@@ -740,7 +740,7 @@ namespace at {
         imageBarrier(main, image->handle, VK_IMAGE_ASPECT_COLOR_BIT, image->levels,
                      VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-        flush();
+        submitWhy = "flush:readback-sync"; flush();
         std::memcpy(destination, readback.mapped(), bytes);
     }
 
@@ -841,10 +841,9 @@ namespace at {
         Readback &slot = readbacks[ticket % READBACK_SLOTS];
         if (slot.ticket != ticket) return false;
         if (slot.submission == submissions) {
-            flush();
+            submitWhy = "flush:readback-finish"; flush();
         } else if (slot.frame != frameIndex) {
-            check(vkWaitForFences(contextValue->device->handle, 1, &frames[slot.frame]->fence, VK_TRUE, ~0ull),
-                  "vkWaitForFences");
+            waitFence(*contextValue->device, frames[slot.frame]->fence, "a frame being read back");
         }
         u32 components = format == 0x1907 || format == 0x80E0 ? 3 : format == 0x1908 || format == 0x80E1 ? 4 : 1;
         u64 rowBytes = static_cast<u64>(slot.width) * components;
@@ -983,6 +982,7 @@ namespace at {
 
     void Renderer::present() {
         ensureRecording();
+        if (externalPass && std::getenv("ASTATINE_PASS_DEBUG")) log::warn("present while a shader pack pass is open");
         // The window's depth does not live past the frame, so clearing it now would be a pass for nothing
         if (target == surface.get() && !passActive && !externalPass) pendingClear &= ~CLEAR_DEPTH;
         heldClear = 0;
@@ -990,6 +990,7 @@ namespace at {
         bool acquired = surface->imageIndex >= 0;
         SubmitSync sync;
         surface->sync(sync, main, true);
+        submitWhy = "present";
         submit(sync);
         if (acquired) {
             prof::Scope timed(prof::QUEUE_PRESENT);
@@ -1005,11 +1006,26 @@ namespace at {
 
     void Renderer::flush() {
         if (!recording) return;
+        bool resume = externalPass && externalResume;
         SubmitSync sync;
         surface->sync(sync, main, false);
-        submit(sync);
-        frame->await();
-        beginRecording();
+        try {
+            submit(sync);
+            frame->await();
+            beginRecording();
+        } catch (const std::exception &e) {
+            if (std::getenv("ASTATINE_PASS_DEBUG")) log::warn("flush: starting to record again failed: %s", e.what());
+            throw;
+        } catch (...) {
+            if (std::getenv("ASTATINE_PASS_DEBUG")) log::warn("flush: starting to record again failed (non-std exception)");
+            throw;
+        }
+        if (std::getenv("ASTATINE_PASS_DEBUG")) log::warn("flush: recording again, resume=%d externalPass=%d", resume ? 1 : 0, externalPass ? 1 : 0);
+        if (resume) {
+            if (std::getenv("ASTATINE_PASS_DEBUG")) log::warn("shader pack pass resumed after a mid-frame submit");
+            forgetBindings();
+            externalResume(main); // luka: the shader pack's pass goes on where it was
+        }
     }
 
     void Renderer::ensureRecording() {
@@ -1045,9 +1061,7 @@ namespace at {
             // hold the frames three back, two back, ... one back; all but the newest are waited for.
             if (frameNanos > LOW_DELAY_NANOS)
                 for (u32 ahead = 1; ahead + 1 < FRAMES; ahead++)
-                    check(vkWaitForFences(contextValue->device->handle, 1,
-                                          &frames[(frameIndex + ahead) % FRAMES]->fence, VK_TRUE, ~0ull),
-                          "vkWaitForFences");
+                    waitFence(*contextValue->device, frames[(frameIndex + ahead) % FRAMES]->fence, "an earlier frame");
         }
         frame->reset();
         stream->begin(frameIndex);
@@ -1097,6 +1111,9 @@ namespace at {
         prof::Scope timed(prof::SUBMIT);
         submissions++;
         endPass();
+        if (externalPass && std::getenv("ASTATINE_PASS_DEBUG"))
+            log::warn("submit %llu (%s) with a shader pack pass open, resume %s", (unsigned long long) submissions, submitWhy, externalResume ? "set" : "missing");
+        if (externalPass && externalResume) vkCmdEndRenderPass(main); // luka: suspended, see flush()
         finishSetup();
         SubmitSync sync = submitted;
         if (frame->transferRecording) {
@@ -1174,7 +1191,7 @@ namespace at {
         if (stream->remaining(16) < room || records->remaining(sizeof(DrawRecord)) < sizeof(DrawRecord) * 2 ||
             sections->remaining(sizeof(SectionDraw)) < sectionBytes ||
             environments->remaining(sizeof(EnvironmentBlock)) < sizeof(EnvironmentBlock) * (2 + programBlocks())) {
-            flush();
+            submitWhy = stream->remaining(16) < room ? "flush:rings-full(stream)" : records->remaining(sizeof(DrawRecord)) < sizeof(DrawRecord) * 2 ? "flush:rings-full(records)" : sections->remaining(sizeof(SectionDraw)) < sectionBytes ? "flush:rings-full(sections)" : "flush:rings-full(environments)"; flush();
         }
     }
 
@@ -1187,7 +1204,7 @@ namespace at {
     u8 *Renderer::stage(u64 bytes, VkBuffer &buffer, u64 &offset) {
         ensureRecording();
         if (bytes <= STREAM_SIZE / 2) {
-            if (stream->remaining(16) < bytes) flush();
+            if (stream->remaining(16) < bytes) { submitWhy = "flush:stream-full"; flush(); }
             offset = stream->allocate(bytes, 16);
             buffer = stream->handle();
             stagingBuffer = buffer;

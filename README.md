@@ -5,7 +5,8 @@ game's OpenGL rendering with a Vulkan renderer written in C++, driven by a Kotli
 
 This is luka's fork of **[Astatine](https://github.com/yeahhren/astatine) by Ren Karuizawa**. All the core renderer
 design is Ren's; luka added an OpenGL compatibility layer, connected textures, a 1.7.10 port with threaded terrain
-meshing, and performance work. See [NOTICE.md](NOTICE.md) for the list of changes. It is the renderer behind the
+meshing, and performance work. OptiFine-format shader packs work through Ren's Vulkan port of
+[Iris](https://github.com/IrisShaders/Iris) (GNU LGPL v3), which luka brought to 1.7.10 and to replay renders. See [NOTICE.md](NOTICE.md) for the list of changes. It is the renderer behind the
 "Vulkan" option in the luka client's launcher.
 
 ## Versions

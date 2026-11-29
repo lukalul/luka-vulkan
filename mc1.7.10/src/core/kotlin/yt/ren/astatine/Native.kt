@@ -305,6 +305,10 @@ object Native {
     @JvmStatic
     external fun terrainDraw(layer: Int): Int
 
+    /** luka: makes room for the next terrainDraw(layer) before a shader pack binds its pipeline (no mid-draw flush). */
+    @JvmStatic
+    external fun terrainReserve(layer: Int)
+
     @JvmStatic
     external fun terrainShadowView(view: Long, x: Double, y: Double, z: Double)
 

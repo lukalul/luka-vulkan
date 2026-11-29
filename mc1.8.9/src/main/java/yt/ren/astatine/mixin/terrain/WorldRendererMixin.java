@@ -3,6 +3,7 @@ package yt.ren.astatine.mixin.terrain;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
+import net.irisshaders.iris.pipeline.WorldRenderingPhase;
 import net.minecraft.block.Blocks;
 import net.minecraft.block.entity.BlockEntity;
 import net.minecraft.client.Minecraft;
@@ -185,12 +186,14 @@ public abstract class WorldRendererMixin {
 			callback.cancel();
 			return;
 		}
+		Shaderpacks.phase(WorldRenderingPhase.ENTITIES);
 		Native.beginCapture();
 	}
 
 	@Inject(method = "renderEntities", at = @At("RETURN"))
 	private void astatine$endEntities(Entity camera, Culler culler, float tickDelta, CallbackInfo callback) {
 		Native.endCapture();
+		Shaderpacks.phase(WorldRenderingPhase.NONE);
 	}
 
 	@Inject(
@@ -259,6 +262,7 @@ public abstract class WorldRendererMixin {
 		at = @At(value = "INVOKE", target = "Lnet/minecraft/client/render/platform/Lighting;turnOn()V", ordinal = 1, shift = At.Shift.AFTER)
 	)
 	private void astatine$renderBlockEntities(Entity camera, Culler culler, float tickDelta, CallbackInfo callback) {
+		Shaderpacks.phase(WorldRenderingPhase.BLOCK_ENTITIES);
 		int count = TerrainRenderer.visibleCount();
 		long address = TerrainRenderer.visibleAddress();
 		for (int i = 0; i < count; i++) {
@@ -273,4 +277,45 @@ public abstract class WorldRendererMixin {
 		}
 	}
 
+	@Inject(method = "renderSky", at = @At("HEAD"))
+	private void astatine$beginSky(float tickDelta, int anaglyphRenderPass, CallbackInfo callback) {
+		Shaderpacks.phase(WorldRenderingPhase.SKY);
+	}
+
+	@Inject(method = "renderSky", at = @At("RETURN"))
+	private void astatine$endSky(float tickDelta, int anaglyphRenderPass, CallbackInfo callback) {
+		Shaderpacks.phase(WorldRenderingPhase.NONE);
+	}
+
+	@Inject(method = "renderBlockOutline", at = @At("HEAD"))
+	private void astatine$beginOutline(PlayerEntity camera, HitResult hit, int mode, float tickDelta, CallbackInfo callback) {
+		Shaderpacks.phase(WorldRenderingPhase.OUTLINE);
+	}
+
+	@Inject(method = "renderBlockOutline", at = @At("RETURN"))
+	private void astatine$endOutline(PlayerEntity camera, HitResult hit, int mode, float tickDelta, CallbackInfo callback) {
+		Shaderpacks.phase(WorldRenderingPhase.NONE);
+	}
+
+	@Inject(method = "renderMiningProgress", at = @At("HEAD"))
+	private void astatine$beginDestroy(Tesselator tesselator, BufferBuilder bufferBuilder, Entity camera, float tickDelta,
+		CallbackInfo callback) {
+		Shaderpacks.phase(WorldRenderingPhase.DESTROY);
+	}
+
+	@Inject(method = "renderMiningProgress", at = @At("RETURN"))
+	private void astatine$endDestroy(Tesselator tesselator, BufferBuilder bufferBuilder, Entity camera, float tickDelta,
+		CallbackInfo callback) {
+		Shaderpacks.phase(WorldRenderingPhase.NONE);
+	}
+
+	@Inject(method = "renderWorldBorder", at = @At("HEAD"))
+	private void astatine$beginBorder(Entity camera, float tickDelta, CallbackInfo callback) {
+		Shaderpacks.phase(WorldRenderingPhase.WORLD_BORDER);
+	}
+
+	@Inject(method = "renderWorldBorder", at = @At("RETURN"))
+	private void astatine$endBorder(Entity camera, float tickDelta, CallbackInfo callback) {
+		Shaderpacks.phase(WorldRenderingPhase.NONE);
+	}
 }

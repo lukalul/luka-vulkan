@@ -12,6 +12,9 @@ import yt.ren.astatine.Native;
 import yt.ren.astatine.compat.GLCompat;
 import yt.ren.astatine.memory.Memory;
 import yt.ren.astatine.terrain.SectionCapture;
+import yt.ren.astatine.shaderpack.Shaderpacks;
+import yt.ren.astatine.shaderpack.WorldDraws;
+
 
 /**
  * 1.7.10 has one global Tesselator and no vertex-format layer: its end() sets up client arrays and draws. Here the
@@ -39,8 +42,25 @@ public abstract class TesselatorMixin implements CaptureSink.Holder {
 	@Shadow private int index;
 	@Shadow private int drawMode;
 
+	@Override
+	public int[] astatine$vertices() {
+		return this.vertexBuffer;
+	}
+
+	@Override
+	public int astatine$index() {
+		return this.index;
+	}
+
+	@Override
+	public void astatine$discard() {
+		this.tesselating = false;
+		this.clear();
+	}
+
 	@Shadow
 	private void clear() {
+
 		throw new AssertionError();
 	}
 
@@ -67,7 +87,12 @@ public abstract class TesselatorMixin implements CaptureSink.Holder {
 				int layout = GLCompat.tesselatorLayout(this.textured, this.colored, this.hasNormals, this.hasBrightness);
 				long source = Memory.INSTANCE.address(this.byteBuffer);
 				if (!GLCompat.captureDraw(layout, this.drawMode, source, this.vertexCount)) {
-					Native.draw(layout, this.drawMode, source, this.vertexCount);
+					// luka: inside a shader pack's world pass the draw binds the pack's program (WorldDraws)
+					if (Shaderpacks.isWorldActive()) {
+						WorldDraws.draw(layout, this.drawMode, source, this.vertexCount);
+					} else {
+						Native.draw(layout, this.drawMode, source, this.vertexCount);
+					}
 				}
 			}
 		}

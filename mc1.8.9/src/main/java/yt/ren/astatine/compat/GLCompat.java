@@ -13,6 +13,7 @@ import yt.ren.astatine.Native;
 import yt.ren.astatine.render.GL;
 import yt.ren.astatine.render.GLCapabilities;
 import yt.ren.astatine.render.GLState;
+import yt.ren.astatine.shaderpack.WorldDraws;
 
 /**
  * OpenGL entry points for mods that call LWJGL directly. There is no OpenGL context under this renderer, so
@@ -1174,7 +1175,9 @@ public final class GLCompat {
 		if (vertices == 0) return;
 		long source = MemoryUtil.memAddress0(immediate);
 		if (!captureDraw(layout(), beginMode, source, vertices)) {
-			Native.draw(layout(), beginMode, source, vertices);
+			// luka: through WorldDraws, so inside a shader pack's world pass the draw gets the pack's program (cbui's
+			// Block Overlay draws this way); without a pack it is Native.draw as before
+			WorldDraws.draw(layout(), beginMode, source, vertices);
 		}
 		vertices = 0;
 	}
@@ -1256,7 +1259,7 @@ public final class GLCompat {
 		if (draws == null) return;
 		for (int i = 0, n = draws.size(); i < n; i++) {
 			long[] draw = draws.get(i);
-			Native.drawMesh(draw[0], (int) draw[1]);
+			WorldDraws.drawMesh(draw[0], (int) draw[1]);
 		}
 	}
 

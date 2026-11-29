@@ -60,6 +60,17 @@ dependencies {
 
     ploceus.dependOsl(oslVersion)
 
+    // Iris (shader packs): GLSL preprocessing and transformation, and its math library
+    implementation("org.antlr:antlr4-runtime:4.13.1")
+    include("org.antlr:antlr4-runtime:4.13.1")
+    implementation("io.github.douira:glsl-transformer:3.0.0-pre3") {
+        exclude(group = "org.antlr", module = "antlr4")
+    }
+    include("io.github.douira:glsl-transformer:3.0.0-pre3")
+    implementation("org.anarres:jcpp:1.4.14")
+    include("org.anarres:jcpp:1.4.14")
+    implementation("org.joml:joml:1.10.8")
+    include("org.joml:joml:1.10.8")
 }
 
 sourceSets {
@@ -68,7 +79,17 @@ sourceSets {
         // classes and are not part of this port (their sources are left out of this tree; see mc1.8.9).
         // 1.7.10 connected textures are ConnectedTextures.kt and the Ctm*.kt files beside it.
         java {
-            exclude("yt/ren/astatine/gui/**", "yt/ren/astatine/config/**", "yt/ren/astatine/shaderpack/**", "yt/ren/astatine/terrain/Overrides.java")
+            srcDir("src/renderpearl/java")
+            srcDir("src/vendored/java")
+            srcDir("src/core/java")
+            srcDir("src/iris/java")
+            exclude("yt/ren/astatine/gui/**", "yt/ren/astatine/config/VanillaOptions.java", "yt/ren/astatine/terrain/Overrides.java")
+            // Iris's own pack screen is built on 1.8.9's list widgets; luka's menu uses ShaderpackApi instead
+            exclude("net/irisshaders/iris/gui/element/**", "net/irisshaders/iris/gui/screen/ShaderPackScreen.java",
+                "net/irisshaders/iris/gui/NavigationController.java", "net/irisshaders/iris/gui/OldImageButton.java")
+        }
+        resources {
+            srcDir("src/iris/resources")
         }
         kotlin {
             srcDir("src/core/kotlin")

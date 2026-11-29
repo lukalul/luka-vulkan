@@ -156,6 +156,8 @@ namespace at {
 
             u32 draw(u32 layerIndex);
 
+            void reserveDraw(u32 layerIndex);
+
             void beginShadowView(double x, double y, double z, const op::ShadowCulling &culling);
 
             void endShadowView();

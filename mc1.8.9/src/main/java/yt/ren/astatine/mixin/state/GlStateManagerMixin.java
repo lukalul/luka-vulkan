@@ -1,6 +1,7 @@
 package yt.ren.astatine.mixin.state;
 
 import java.nio.FloatBuffer;
+import net.irisshaders.iris.uniforms.CapturedRenderingState;
 import net.minecraft.client.render.platform.GlStateManager;
 import org.lwjgl.opengl.GL11;
 import org.spongepowered.asm.mixin.Mixin;
@@ -59,9 +60,11 @@ public abstract class GlStateManagerMixin {
 				break;
 			case GL11.GL_FOG_START:
 				GL.fogStart(value);
+				CapturedRenderingState.INSTANCE.setFogStart(value);
 				break;
 			case GL11.GL_FOG_END:
 				GL.fogEnd(value);
+				CapturedRenderingState.INSTANCE.setFogEnd(value);
 				break;
 			default:
 				break;

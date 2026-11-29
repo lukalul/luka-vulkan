@@ -205,6 +205,9 @@ namespace at {
 
         bool prepare(u64 bytes, u64 sectionBytes = 0);
 
+        // luka: room in this frame's rings now, so a draw issued right after does not flush mid-way (see Terrain::reserveDraw)
+        void reserveRoom(u64 bytes, u64 sectionBytes) { reserve(bytes, sectionBytes); }
+
         bool bindState(const VertexLayout &layout, u32 topology);
 
         u32 record();
@@ -225,6 +228,8 @@ namespace at {
 
         void markSetupTransfers() { setupTransfers = true; }
         VkCommandBuffer commands() const { return main; }
+
+        u64 submitCount() const { return submissions; } // luka
         FrameStream &sectionStream() const { return *sections; }
         FrameStream &recordStream() const { return *records; }
         FrameStream &environmentStream() const { return *environments; }
@@ -254,6 +259,11 @@ namespace at {
 
         i32 terrainLayer = -1;
         bool externalPass = false;
+        // luka: re-opens a shader pack's (external) render pass on a fresh command buffer, keeping what it drew. Set while
+        // such a pass is open. A mid-frame submit (flush(): the upload stream ran full, which replay renders do as they
+        // draw the world once per subframe) ends the pass first and calls this after recording starts again.
+        std::function<void(VkCommandBuffer)> externalResume;
+        const char *submitWhy = "?"; // luka: debug, who submitted
         FrameStream &dataStream() const { return *stream; }
         DrawTarget &currentTarget() const { return *target; }
 

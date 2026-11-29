@@ -906,10 +906,64 @@ namespace at::terrain {
         return result;
     }
 
+    // luka 1.7.10, shader packs: the extended vertex data (normal, tangent, pack block id, mid-block) the block mesher
+    // writes in Builder::emit, for a captured quad. The Java side put the block into the record's normal int (which
+    // terrain never uses otherwise): bits 0-15 block id << 4 | metadata, 16-27 the block's x, y, z in the section
+    // (4 bits each), 28-31 its light emission.
+    static void extendCapturedQuad(const Tables &tables, const float position[4][3], const float uv[4][2], u32 tag,
+                                   float centerU, float centerV, Vertex &extra, float blockCenter[3], u32 &blockLight) {
+        float edgeA[3], edgeB[3];
+        for (int axis = 0; axis < 3; axis++) {
+            edgeA[axis] = position[1][axis] - position[0][axis];
+            edgeB[axis] = position[2][axis] - position[0][axis];
+        }
+        float normal[3] = {
+            edgeA[1] * edgeB[2] - edgeA[2] * edgeB[1], edgeA[2] * edgeB[0] - edgeA[0] * edgeB[2],
+            edgeA[0] * edgeB[1] - edgeA[1] * edgeB[0]
+        };
+        auto normalize = [](float (&vector)[3]) {
+            float length = std::sqrt(vector[0] * vector[0] + vector[1] * vector[1] + vector[2] * vector[2]);
+            if (length > 0.0f) {
+                vector[0] /= length;
+                vector[1] /= length;
+                vector[2] /= length;
+            }
+        };
+        normalize(normal);
+        float du1 = uv[1][0] - uv[0][0], dv1 = uv[1][1] - uv[0][1];
+        float du2 = uv[2][0] - uv[0][0], dv2 = uv[2][1] - uv[0][1];
+        float determinant = du1 * dv2 - du2 * dv1;
+        float scale = determinant != 0.0f ? 1.0f / determinant : 1.0f;
+        float tangent[3], bitangent[3];
+        for (int axis = 0; axis < 3; axis++) {
+            tangent[axis] = (edgeA[axis] * dv2 - edgeB[axis] * dv1) * scale;
+            bitangent[axis] = (edgeB[axis] * du1 - edgeA[axis] * du2) * scale;
+        }
+        normalize(tangent);
+        float cross[3] = {
+            tangent[1] * normal[2] - tangent[2] * normal[1], tangent[2] * normal[0] - tangent[0] * normal[2],
+            tangent[0] * normal[1] - tangent[1] * normal[0]
+        };
+        float handedness = cross[0] * bitangent[0] + cross[1] * bitangent[1] + cross[2] * bitangent[2] < 0.0f ? -1.0f : 1.0f;
+        u32 state = tag & 0xFFFFu;
+        u32 blockId = state >> 4;
+        i32 id = state < tables.packIds.size() ? tables.packIds[state] : -1;
+        bool fluid = blockId >= 8 && blockId <= 11; // 1.7.10's water and lava blocks (flowing and still)
+        extra.a = packSnorm4x8(normal[0], normal[1], normal[2], 0.0f);
+        extra.b = packSnorm4x8(tangent[0], tangent[1], tangent[2], handedness);
+        extra.c = packUnorm2x16(centerU, centerV);
+        extra.d = static_cast<u32>(id + 1) << 1 | (fluid ? 1u : 0u);
+        blockCenter[0] = static_cast<float>((tag >> 16) & 15u) + 0.5f;
+        blockCenter[1] = static_cast<float>((tag >> 20) & 15u) + 0.5f;
+        blockCenter[2] = static_cast<float>((tag >> 24) & 15u) + 0.5f;
+        blockLight = tag >> 28;
+    }
+
     // luka 1.7.10: packs one captured quad (see meshCaptured) into the same buckets the block mesher fills.
-    static void appendCapturedQuad(Scratch &scratch, u32 layer, const u8 *record) {
+    static void appendCapturedQuad(Scratch &scratch, u32 layer, const u8 *record, const Tables *extendedTables) {
         float position[4][3], uv[4][2];
         u32 color[4], light[4];
+        u32 tag = 0;
         for (int i = 0; i < 4; i++) {
             const u8 *vertex = record + i * 32;
             std::memcpy(position[i], vertex, 12);
@@ -917,6 +971,7 @@ namespace at::terrain {
             std::memcpy(&color[i], vertex + 20, 4);
             std::memcpy(&light[i], vertex + 28, 4);
         }
+        if (extendedTables) std::memcpy(&tag, record + 24, 4);
         const float *a = position[0], *b = position[1], *c = position[2];
         float e1[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]};
         float e2[3] = {c[0] - a[0], c[1] - a[1], c[2] - a[2]};
@@ -940,9 +995,28 @@ namespace at::terrain {
         std::vector<Vertex> &out = scratch.buckets[layer][layer == TRANSLUCENT ? UNASSIGNED : bucket];
         float centerU = (uv[0][0] + uv[1][0] + uv[2][0] + uv[3][0]) * 0.25f;
         float centerV = (uv[0][1] + uv[1][1] + uv[2][1] + uv[3][1]) * 0.25f;
-        for (int i = 0; i < 4; i++) {
-            out.push_back(packVertex(position[i][0], position[i][1], position[i][2], uv[i][0], uv[i][1], centerU, centerV,
-                                     color[i], light[i] & 0xFFFFu, (light[i] >> 16) & 0xFFFFu));
+        if (extendedTables) {
+            Vertex extra{};
+            float blockCenter[3];
+            u32 blockLight = 0;
+            extendCapturedQuad(*extendedTables, position, uv, tag, centerU, centerV, extra, blockCenter, blockLight);
+            for (int i = 0; i < 4; i++) {
+                out.push_back(packVertex(position[i][0], position[i][1], position[i][2], uv[i][0], uv[i][1], centerU, centerV,
+                                         color[i], light[i] & 0xFFFFu, (light[i] >> 16) & 0xFFFFu));
+                out.push_back(extra);
+                Vertex middle{};
+                middle.a = packSigned8((blockCenter[0] - position[i][0]) * 64.0f) |
+                           packSigned8((blockCenter[1] - position[i][1]) * 64.0f) << 8 |
+                           packSigned8((blockCenter[2] - position[i][2]) * 64.0f) << 16 |
+                           (blockLight & 0xFFu) << 24;
+                middle.b = 255u - (color[i] >> 24);
+                out.push_back(middle);
+            }
+        } else {
+            for (int i = 0; i < 4; i++) {
+                out.push_back(packVertex(position[i][0], position[i][1], position[i][2], uv[i][0], uv[i][1], centerU, centerV,
+                                         color[i], light[i] & 0xFFFFu, (light[i] >> 16) & 0xFFFFu));
+            }
         }
         if (layer == TRANSLUCENT) {
             u8 axis = 3;
@@ -960,7 +1034,9 @@ namespace at::terrain {
     std::unique_ptr<MeshResult> meshCaptured(i32 sectionX, i32 sectionY, i32 sectionZ, u32 version,
                                              const u8 *const data[LAYERS], const u32 counts[LAYERS],
                                              const OpaqueMask &opaque, int opaqueCount,
-                                             float cameraX, float cameraY, float cameraZ) {
+                                             float cameraX, float cameraY, float cameraZ, const Tables *tables) {
+        const Tables *extendedTables = tables && tables->vertexUnits == EXTENDED_UNITS ? tables : nullptr;
+        const u32 units = extendedTables ? EXTENDED_UNITS : 1;
         thread_local std::unique_ptr<Scratch> scratchStorage;
         if (!scratchStorage) scratchStorage = std::make_unique<Scratch>();
         Scratch &scratch = *scratchStorage;
@@ -980,11 +1056,14 @@ namespace at::terrain {
         bool any = false;
         for (u32 layer = 0; layer < LAYERS; layer++) {
             u32 quads = counts[layer] / 4;
-            for (u32 quad = 0; quad < quads; quad++) appendCapturedQuad(scratch, layer, data[layer] + static_cast<u64>(quad) * 4 * 32);
+            for (u32 quad = 0; quad < quads; quad++) {
+                appendCapturedQuad(scratch, layer, data[layer] + static_cast<u64>(quad) * 4 * 32, extendedTables);
+            }
             any |= quads > 0;
         }
         result->empty = !any;
-        finishLayers(*result, scratch, 1, cameraX - static_cast<float>(sectionX * 16),
+        finishLayers(*result, scratch, units, cameraX - static_cast<float>(sectionX * 16),
+
                      cameraY - static_cast<float>(sectionY * 16), cameraZ - static_cast<float>(sectionZ * 16));
         return result;
     }

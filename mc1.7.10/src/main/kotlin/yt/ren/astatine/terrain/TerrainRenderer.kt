@@ -11,6 +11,7 @@ import org.apache.logging.log4j.LogManager
 import yt.ren.astatine.Native
 import yt.ren.astatine.memory.LongObjectMap
 import yt.ren.astatine.memory.Memory
+import yt.ren.astatine.shaderpack.Shaderpacks
 import yt.ren.astatine.terrain.async.TerrainWorkers
 import kotlin.math.abs
 
@@ -54,9 +55,14 @@ object TerrainRenderer {
         this.renderer = renderer
         this.world = world
         val started = System.nanoTime()
-        if (!tablesReady) {
-            sendTables()
+        // luka: a shader pack wants extended vertices with its block ids (see ShaderTags), so with a pack (or right
+        // after one) the tables are sent on every reload; without one this stays 0 and they are sent once as before
+        val packIds = if (Shaderpacks.isActive()) Shaderpacks.terrainBlockIds() else 0L
+        if (!tablesReady || packIds != 0L || sentPackIds != 0L) {
+
+            sendTables(packIds)
             tablesReady = true
+            sentPackIds = packIds
         }
         Native.terrainConfigure(viewDistance)
         blockEntities.clear()
@@ -65,7 +71,9 @@ object TerrainRenderer {
     }
 
     /** The mesher tables only hold block models; every 1.7.10 mesh arrives as captured geometry, so a table of air is enough. */
-    private fun sendTables() {
+    private var sentPackIds = 0L
+
+    private fun sendTables(packIds: Long) {
         val blocks = Memory.allocate(65536 * 16L)
         val models = Memory.allocate(4L)
         val sprites = Memory.allocate(16 * 4L)
@@ -75,7 +83,8 @@ object TerrainRenderer {
             Memory.fill(sprites, 16 * 4L, 0)
             val minecraft = Minecraft.getInstance()
             Native.terrainTables(blocks, models, 1, sprites, true, false, minecraft.world?.dimension?.isNatural() != false,
-                0L, 0.2f, true, false, 0L, 0)
+                packIds, 0.2f, true, false, 0L, 0)
+
         } finally {
             Memory.free(blocks)
             Memory.free(models)

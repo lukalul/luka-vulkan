@@ -23,7 +23,8 @@
   "mixins": [
     "astatine.mixins.json",
     "astatine-compat.mixins.json",
-    "astatine-async.mixins.json"
+    "astatine-async.mixins.json",
+    "astatine-shaderpack.mixins.json"
   ],
   "depends": {
     "fabricloader": ">=0.19.5",

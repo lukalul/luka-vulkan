@@ -198,6 +198,7 @@ public abstract class RenderTargetMixin implements FramebufferHolder {
 	private void astatine$deleteFramebuffers(int framebuffer) {
 		if (this.astatine$framebuffer != 0L) {
 			yt.ren.astatine.compat.GLCompat.framebufferReleased(this.astatine$framebuffer);
+			yt.ren.astatine.backend.MainTarget.released(this.astatine$framebuffer);
 			Native.framebufferRelease(this.astatine$framebuffer);
 			this.astatine$framebuffer = 0L;
 		}

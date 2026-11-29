@@ -1,5 +1,6 @@
 package yt.ren.astatine.config;
 
+import net.irisshaders.iris.pathways.colorspace.ColorSpace;
 
 public final class AstatineOptions {
 	private static final AstatineConfig CONFIG = AstatineConfig.INSTANCE;
@@ -11,6 +12,7 @@ public final class AstatineOptions {
 	public static final ConfigOption.Bool SHADERS_ENABLED = CONFIG.bool("shaders.enabled", true);
 	public static final ConfigOption.Text SHADER_PACK = CONFIG.text("shaders.pack", "");
 	public static final ConfigOption.Int SHADOW_DISTANCE = CONFIG.integer("shaders.maxShadowDistance", 32, 0, 32);
+	public static final ConfigOption.Choice<ColorSpace> COLOR_SPACE = CONFIG.choice("shaders.colorSpace", ColorSpace.class, ColorSpace.SRGB);
 	public static final ConfigOption.Bool ALLOW_UNKNOWN_SHADERS = CONFIG.bool("shaders.allowUnknownShaders", false);
 	public static final ConfigOption.Bool DEBUG_OPTIONS = CONFIG.bool("shaders.debug", false);
 	public static final ConfigOption.Bool DISABLE_UPDATE_MESSAGE = CONFIG.bool("shaders.disableUpdateMessage", false);

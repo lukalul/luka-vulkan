@@ -45,10 +45,13 @@ namespace at::terrain {
 
     // luka 1.7.10: a section whose geometry was produced by the game's own block renderer. Each layer holds
     // Tesselator records of 32 bytes: position xyz, uv, ABGR colour, normal, lightmap (quads of four vertices).
+    // With a shader pack (tables->vertexUnits == EXTENDED_UNITS) the normal int carries the block instead (see
+    // appendCapturedQuad) and the extended vertices are written; tables may be null.
     std::unique_ptr<MeshResult> meshCaptured(i32 sectionX, i32 sectionY, i32 sectionZ, u32 version,
                                              const u8 *const data[LAYERS], const u32 counts[LAYERS],
                                              const OpaqueMask &opaque, int opaqueCount,
-                                             float cameraX, float cameraY, float cameraZ);
+                                             float cameraX, float cameraY, float cameraZ, const Tables *tables);
+
 
     void sortQuads(std::vector<Vertex> &vertices, std::vector<float> &centroids, float cameraX, float cameraY,
                    float cameraZ, u32 units);

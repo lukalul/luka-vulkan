@@ -14,7 +14,11 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import yt.ren.astatine.iris.BlockLayer;
+import yt.ren.astatine.shaderpack.Shaderpacks;
+import yt.ren.astatine.shaderpack.WorldDraws;
 import yt.ren.astatine.terrain.TerrainRenderer;
+
 
 /**
  * Replaces 1.7.10's RenderChunk array and display lists with the native terrain sections. Vanilla's entity, block
@@ -102,6 +106,9 @@ public abstract class WorldRendererMixin {
 
 	@org.spongepowered.asm.mixin.Unique
 	private int astatine$draw(int layer, double tickDelta) {
+		if (Shaderpacks.isActive()) {
+			return this.astatine$drawShaderpack(layer, tickDelta);
+		}
 		this.minecraft.gameRenderer.enableLightMap(tickDelta);
 		int drawn;
 		if (layer == 0) {
@@ -110,6 +117,22 @@ public abstract class WorldRendererMixin {
 			TerrainRenderer.sortTranslucent();
 			drawn = TerrainRenderer.drawTranslucent();
 		}
+		this.minecraft.gameRenderer.disableLightMap(tickDelta);
+		return drawn;
+	}
+
+	/** luka: the same draws through the shader pack's terrain programs (1.8.9's render(BlockLayer...) with a pack). */
+	@org.spongepowered.asm.mixin.Unique
+	private int astatine$drawShaderpack(int layer, double tickDelta) {
+		if (layer != 0) {
+			Shaderpacks.beginTranslucent();
+			TerrainRenderer.sortTranslucent();
+		} else if (Shaderpacks.skipAllRendering()) {
+			return 0;
+		}
+		this.minecraft.gameRenderer.enableLightMap(tickDelta);
+		int drawn = layer == 0 ? WorldDraws.terrain(BlockLayer.SOLID) + WorldDraws.terrain(BlockLayer.CUTOUT_MIPPED)
+			: WorldDraws.terrain(BlockLayer.TRANSLUCENT);
 		this.minecraft.gameRenderer.disableLightMap(tickDelta);
 		return drawn;
 	}

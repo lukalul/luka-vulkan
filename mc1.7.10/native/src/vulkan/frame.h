@@ -11,6 +11,15 @@
 namespace at {
     class Device;
 
+    // luka: waits for a fence without the risk of freezing the game for good. A fence the GPU never signals (a hung
+    // device, a submission waiting on a semaphore nobody signals) used to block the client thread forever with no
+    // message. This logs while it waits and fails with a clear error after ASTATINE_FENCE_TIMEOUT_MS (default
+    // 30000, 0 = wait forever). Once one wait has failed, later ones give up after a second.
+    void waitFence(const Device &device, VkFence fence, const char *what);
+
+    // The same limit for other waits (swapchain acquire); returns the limit in nanoseconds, 0 = none.
+    u64 gpuWaitLimitNanos();
+
     class FrameResources {
     public:
         explicit FrameResources(const Device &device);

@@ -794,9 +794,18 @@ namespace at::terrain {
             std::lock_guard guard(cameraLock);
             std::memcpy(camera, buildCamera, sizeof(camera));
         }
-        std::unique_ptr<MeshResult> result = meshCaptured(x, y, z, version, data, counts, opaque, opaqueCount, camera[0], camera[1], camera[2]);
-        deliver(std::move(result), 1, x, y, z, urgent, sequence);
+        // luka: with a shader pack the tables ask for extended vertices (packIds given), see meshCaptured
+        std::shared_ptr<const Tables> current;
+        {
+            std::lock_guard guard(tablesLock);
+            current = tables;
+        }
+        u32 units = current ? current->vertexUnits : 1;
+        std::unique_ptr<MeshResult> result = meshCaptured(x, y, z, version, data, counts, opaque, opaqueCount, camera[0], camera[1], camera[2],
+                                                          current.get());
+        deliver(std::move(result), units, x, y, z, urgent, sequence);
     }
+
 
     void Terrain::deliver(std::unique_ptr<MeshResult> result, u32 units, i32 sectionX, i32 sectionY, i32 sectionZ, bool urgent, u64 sequence) {
         if (units != 0) {
@@ -1128,6 +1137,17 @@ namespace at::terrain {
 
     void Terrain::endShadowView() {
         shadowView = false;
+    }
+
+    // luka: a shader pack binds its terrain pipeline from Java before the draw. If draw()'s own prepare() then had to
+    // flush (the section tables of a frame run out when a replay render draws the world once per subframe), the
+    // command buffer would start again without that pipeline bound and the GPU faults. So the room is made first.
+    void Terrain::reserveDraw(u32 layerIndex) {
+        const std::vector<Section *> &list = shadowView ? shadowLayers[layerIndex] : layerVisible[layerIndex];
+        if (list.empty()) return;
+        u64 tableBytes = sections.size() * sizeof(SectionDraw);
+        u64 maxCommands = list.size() * BUCKETS + 64;
+        renderer.reserveRoom(maxCommands * sizeof(VkDrawIndexedIndirectCommand) + 64 + 4096, tableBytes);
     }
 
     u32 Terrain::draw(u32 layerIndex) {

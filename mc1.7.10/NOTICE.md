@@ -18,6 +18,9 @@ terrain path, plus:
   Tessellators; `compat/AsyncBoundsPlugin` rewrites block-bounds access so blocks can be meshed off the game thread.
   Off with `-Dluka.asyncTerrain=false` or `ASTATINE_ASYNC_TERRAIN=0`.
 - Native terrain changes for 1.7.10 sections (`native/src/terrain`).
+- Shader packs (since luka 1.8.0): Ren Karuizawa's Iris port (`src/iris`, `src/renderpearl`, `src/vendored`, the
+  native `shaderpack/compiler` and `backend/`), ported by luka from the 1.8.9 tree to 1.7.10's renderers and
+  Tessellator, inert without a pack, with the same `shaderpack/ShaderpackApi` and replay-render fixes. Iris is under the GNU LGPL v3 (`third_party_licenses/LGPL.txt`).
 
 ## Connected textures
 

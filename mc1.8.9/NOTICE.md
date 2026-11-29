@@ -29,8 +29,13 @@ Source code: https://github.com/lukalul/luka-vulkan
 - Entities and items: held and dropped item models drawn from cached meshes (`render/geometry/ItemMeshes.kt`), and a
   single transform op for model parts (`PART_TRANSFORM`).
 - Faster immediate-mode vertex copies (tangents only in a shader-pack pass).
-- Shader packs (Iris), the renderpearl backend, the vendored graph library and the Sodium-derived settings screen are
-  not part of this fork. `shaderpack/` is a stub that reports no pack.
+- Shader packs (since luka 1.8.0): Ren Karuizawa's Iris port (`src/iris`, `src/renderpearl`, `src/vendored`, the
+  native `shaderpack/compiler` and `backend/`) is part of the build again, with luka's changes: inert without a pack,
+  `shaderpack/ShaderpackApi` for luka's Shaders screen, packs in replay renders (growing descriptor pools, shader passes
+  kept across mid-frame submits, terrain room reserved before a pack binds its pipeline), the enchantment glint with the
+  pack's glint program, mods' immediate-mode drawing and luka's block outline through the pack, bounded GPU waits.
+  Iris is under the GNU LGPL v3 (`third_party_licenses/LGPL.txt`). The Sodium-derived
+  settings screen is not part of this fork.
 
 ## Connected textures
 

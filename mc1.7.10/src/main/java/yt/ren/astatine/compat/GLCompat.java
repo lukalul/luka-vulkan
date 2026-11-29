@@ -9,7 +9,10 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.lwjgl.system.MemoryUtil;
+import net.irisshaders.iris.uniforms.CapturedRenderingState;
 import yt.ren.astatine.Native;
+import yt.ren.astatine.shaderpack.Shaderpacks;
+import yt.ren.astatine.shaderpack.WorldDraws;
 import yt.ren.astatine.render.GL;
 import yt.ren.astatine.render.GLCapabilities;
 import yt.ren.astatine.render.GLState;
@@ -508,6 +511,7 @@ public final class GLCompat {
 		if (fbo.handle != 0L) {
 			FRAMEBUFFER_IDS.remove(fbo.handle);
 			if (fbo.handle == mainFramebuffer) mainFramebuffer = 0L;
+			yt.ren.astatine.backend.MainTarget.released(fbo.handle); // luka: shader packs keep views of the main target
 			Native.framebufferRelease(fbo.handle);
 		}
 		if (fbo.color != 0 && TEXTURES.containsKey(fbo.color)) TextureNames.remove(fbo.color);
@@ -1161,7 +1165,12 @@ public final class GLCompat {
 		if (vertices == 0) return;
 		long source = MemoryUtil.memAddress0(immediate);
 		if (!captureDraw(layout(), beginMode, source, vertices)) {
-			Native.draw(layout(), beginMode, source, vertices);
+			// luka: inside a shader pack's world pass the draw binds the pack's program
+			if (Shaderpacks.isWorldActive()) {
+				WorldDraws.draw(layout(), beginMode, source, vertices);
+			} else {
+				Native.draw(layout(), beginMode, source, vertices);
+			}
 		}
 		vertices = 0;
 	}
@@ -1241,9 +1250,14 @@ public final class GLCompat {
 	public static void glCallList(int list) {
 		List<long[]> draws = LISTS.get(list);
 		if (draws == null) return;
+		boolean pack = Shaderpacks.isWorldActive();
 		for (int i = 0, n = draws.size(); i < n; i++) {
 			long[] draw = draws.get(i);
-			Native.drawMesh(draw[0], (int) draw[1]);
+			if (pack) {
+				WorldDraws.drawMesh(draw[0], (int) draw[1]); // luka: shader pack world pass
+			} else {
+				Native.drawMesh(draw[0], (int) draw[1]);
+			}
 		}
 	}
 
@@ -1280,6 +1294,7 @@ public final class GLCompat {
 	public static void glFogi(int name, int value) {
 		if (name == 0x0B65) { // GL_FOG_MODE
 			GL.fogMode(value);
+			if (Shaderpacks.isInitialized()) Shaderpacks.fogMode(value); // luka: shader pack fog uniforms
 		} else if (name == 34138) { // GL_FOG_DISTANCE_MODE_NV
 			GL.fogRadial(value == 34139);
 		}
@@ -1289,13 +1304,17 @@ public final class GLCompat {
 		switch (name) {
 			case 0x0B62:
 				GL.fogDensity(value);
+				if (Shaderpacks.isInitialized()) Shaderpacks.fogDensity(value); // luka: shader pack fog uniforms
 				break;
 			case 0x0B63:
 				GL.fogStart(value);
+				if (Shaderpacks.isInitialized()) CapturedRenderingState.INSTANCE.setFogStart(value);
 				break;
 			case 0x0B64:
 				GL.fogEnd(value);
+				if (Shaderpacks.isInitialized()) CapturedRenderingState.INSTANCE.setFogEnd(value);
 				break;
+
 			default:
 				break;
 		}
@@ -1426,7 +1445,11 @@ public final class GLCompat {
 		}
 		long source = MemoryUtil.memAddress0(vertices);
 		if (!captureDraw(positionTexLayout, 7, source, count)) {
-			Native.draw(positionTexLayout, 7, source, count);
+			if (Shaderpacks.isWorldActive()) {
+				WorldDraws.draw(positionTexLayout, 7, source, count); // luka: shader pack world pass
+			} else {
+				Native.draw(positionTexLayout, 7, source, count);
+			}
 		}
 	}
 }
