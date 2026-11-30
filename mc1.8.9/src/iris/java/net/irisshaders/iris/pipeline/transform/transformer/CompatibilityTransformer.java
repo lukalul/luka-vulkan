@@ -146,6 +146,7 @@ public class CompatibilityTransformer {
 
 	public static void transformEach(ASTParser t, TranslationUnit tree, Root root, Parameters parameters) {
 		HashTransformer.transform(t, tree, root);
+		zeroInitializeLocals(root);
 		if (parameters.type == PatchShaderType.VERTEX) {
 			if (root.replaceExpressionMatches(t, sildursWaterFract, "fract(worldpos.y + 0.01)")) {
 				Iris.logger.warn(
@@ -330,6 +331,43 @@ public class CompatibilityTransformer {
 				"Moved unsized array specifier (of the form []) from the type to each of the the declaration member(s) " + structMember.getDeclarators()
 					.stream().map(StructDeclarator::getName).map(Identifier::getName)
 					.collect(Collectors.joining(", ")) + ". See debugging.md for more information.");
+		}
+	}
+
+	/**
+	 * luka (2026-11-30): local number, vector and matrix variables declared without a value start at zero. OpenGL
+	 * drivers (NVIDIA's at least) zero them, and packs count on it: Lumina's colored lighting adds into an unset
+	 * {@code vec4 lightVolume;}, which on this Vulkan path started with leftover values and lit everything pink. GLSL
+	 * leaves the value undefined, so zero is always a valid choice.
+	 */
+	private static void zeroInitializeLocals(Root root) {
+		List<DeclarationMember> unset = new ArrayList<>();
+		List<Type> types = new ArrayList<>();
+		for (DeclarationMember member : root.nodeIndex.get(DeclarationMember.class)) {
+			if (member.getInitializer() != null || member.getArraySpecifier() != null) {
+				continue;
+			}
+			if (!(member.getParent() instanceof TypeAndInitDeclaration declaration)
+				|| member.getAncestor(FunctionDefinition.class) == null) {
+				continue;
+			}
+			var fullType = declaration.getType();
+			if (!(fullType.getTypeSpecifier() instanceof BuiltinNumericTypeSpecifier specifier)
+				|| specifier.getArraySpecifier() != null) {
+				continue;
+			}
+			TypeQualifier qualifier = fullType.getTypeQualifier();
+			if (qualifier != null && qualifier.getParts().stream().anyMatch(part -> part instanceof StorageQualifier)) {
+				continue; // const, shared and the like are left alone
+			}
+			unset.add(member);
+			types.add(specifier.type);
+		}
+		for (int i = 0; i < unset.size(); i++) {
+			Type type = types.get(i);
+			Expression zero = type.isScalar() ? LiteralExpression.getDefaultValue(type)
+				: new FunctionCallExpression(new Identifier(type.getMostCompactName()), Stream.of(LiteralExpression.getDefaultValue(type)));
+			unset.get(i).setInitializer(new io.github.douira.glsl_transformer.ast.node.type.initializer.ExpressionInitializer(zero));
 		}
 	}
 
