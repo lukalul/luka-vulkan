@@ -40,9 +40,12 @@ public class EntityPatcher {
 			// Create our own main function to wrap the existing main function, so that we
 			// can pass through the overlay color at the end to the geometry or fragment
 			// stage.
+			// luka (2026-11-30): 1.8.9/1.7.10 have no overlay texture; the hurt flash is the colour the game hands the
+			// texture combiner (setBrightness), kept per draw as the environment's overlayColor (alpha = strength). Reading
+			// iris_overlay gave packs no hurt flash at all, and ignored luka's DamageTint colour.
 			tree.prependMainFunctionBody(t,
-				"vec4 overlayColor = texelFetch(iris_overlay, " + (parameters.inputs.isIE() ? "iris_OverlayUV" : "iris_UV1") + ", 0);",
-				"entityColor = vec4(overlayColor.rgb, 1.0 - overlayColor.a);", "iris_vertexColor = iris_Color;",
+				"entityColor = ((" + DrawDataTransformer.ENVIRONMENT + ".flags.x & 1024) != 0 ? " + DrawDataTransformer.ENVIRONMENT
+					+ ".overlayColor : vec4(0.0));", "iris_vertexColor = iris_Color;",
 				// Workaround for a shader pack bug:
 				// https://github.com/IrisShaders/Iris/issues/1549
 				// Some shader packs incorrectly ignore the alpha value, and assume that rgb
