@@ -71,7 +71,9 @@ object GL {
     private var cell = 0L
 
     // luka: what glIsEnabled / glGet* have to answer now that no OpenGL context exists
-    private val capabilities = java.util.BitSet(0x9100)
+    // luka (2026-12-01): plain words, not a BitSet. BitSet.clear rescans down to the highest set bit, and texture 2D
+    // (0x9000 + unit) sits at the top, so every disableTexture in GUI drawing walked ~500 words (6 % of a tab list frame)
+    private val capabilities = LongArray(0x9100 ushr 6)
     private var unit = 0
     private var currentMatrixMode = 0x1700
     private var currentDepthMask = true
@@ -92,7 +94,7 @@ object GL {
 
     private class SavedAttributes(
         val mask: Int,
-        val capabilities: java.util.BitSet,
+        val capabilities: LongArray,
         val blend: IntArray,
         val depthFunction: Int,
         val depthMask: Boolean,
@@ -143,7 +145,10 @@ object GL {
         if (capability == 0x0DE1) 0x9000 + unit else capability and 0x8FFF
 
     @JvmStatic
-    fun isEnabled(capability: Int): Boolean = capabilities[capabilityKey(capability)]
+    fun isEnabled(capability: Int): Boolean {
+        val key = capabilityKey(capability)
+        return (capabilities[key ushr 6] ushr key) and 1L != 0L
+    }
 
     @JvmStatic
     fun activeUnit(): Int = unit
@@ -261,14 +266,16 @@ object GL {
     @JvmStatic
     fun enable(capability: Int) {
         DrawState.enable(capability, true)
-        capabilities.set(capabilityKey(capability))
+        val key = capabilityKey(capability)
+        capabilities[key ushr 6] = capabilities[key ushr 6] or (1L shl key)
         op(ENABLE, capability)
     }
 
     @JvmStatic
     fun disable(capability: Int) {
         DrawState.enable(capability, false)
-        capabilities.clear(capabilityKey(capability))
+        val key = capabilityKey(capability)
+        capabilities[key ushr 6] = capabilities[key ushr 6] and (1L shl key).inv()
         op(DISABLE, capability)
     }
 
@@ -469,7 +476,7 @@ object GL {
     fun pushAttributes(mask: Int) {
         attributeStack.addLast(
             SavedAttributes(
-                mask, capabilities.clone() as java.util.BitSet, blendValues.clone(), depthFunctionValue, currentDepthMask,
+                mask, capabilities.clone(), blendValues.clone(), depthFunctionValue, currentDepthMask,
                 depthClearValue, alphaFunctionValue, alphaReferenceValue, colorMaskValue, cullFaceValue,
                 clearColorValues.clone(), viewportValues.clone(), currentColor.clone(), unit, boundTextures.clone()
             )
@@ -485,8 +492,7 @@ object GL {
         val saved = attributeStack.removeLastOrNull() ?: return
         val mask = saved.mask
         if (mask == 0) return
-        capabilities.clear()
-        capabilities.or(saved.capabilities)
+        saved.capabilities.copyInto(capabilities)
         if (mask and COLOR_BUFFER_BIT != 0) {
             blendFunc(saved.blend[0], saved.blend[1], saved.blend[2], saved.blend[3])
             alphaFunc(saved.alphaFunction, saved.alphaReference)
@@ -551,6 +557,8 @@ object GL {
     /** luka: see GLState.partTransform. Only valid while the modelview matrix is current, which is always so for model parts. */
     @JvmStatic
     fun partTransform(x: Float, y: Float, z: Float, rotationZ: Float, rotationY: Float, rotationX: Float) {
+        // luka: a part at the origin with no turn changes nothing (common in armour and head models)
+        if (x == 0f && y == 0f && z == 0f && rotationZ == 0f && rotationY == 0f && rotationX == 0f) return
         GLState.partTransform(x, y, z, rotationZ, rotationY, rotationX)
         val at = begin(PART_TRANSFORM, 6)
         Memory.putFloat(at, x)
@@ -563,6 +571,7 @@ object GL {
 
     @JvmStatic
     fun rotate(angle: Float, x: Float, y: Float, z: Float) {
+        if (angle == 0f) return
         GLState.rotate(angle, x, y, z)
         op(ROTATE, angle, x, y, z)
     }

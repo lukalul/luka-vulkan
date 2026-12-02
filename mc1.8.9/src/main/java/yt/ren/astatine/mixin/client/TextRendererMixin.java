@@ -82,17 +82,29 @@ public abstract class TextRendererMixin {
 			this.astatine$glyphs.begin(7, DefaultVertexFormat.POSITION_TEX);
 			this.astatine$open = true;
 		}
-		this.astatine$emit(0);
-		this.astatine$emit(1);
-		this.astatine$emit(3);
-		this.astatine$emit(2);
+		// luka (2026-12-01, owner's lobby profile: this was 18 % of the game thread with signs and holograms): the four
+		// corners go in as one block of raw vertex data (POSITION_TEX = 5 ints a vertex) instead of vertex().texture()
+		// .nextVertex(), which looks up the format element for every value
+		int[] quad = this.astatine$quad;
+		this.astatine$emit(quad, 0, 0);
+		this.astatine$emit(quad, 5, 1);
+		this.astatine$emit(quad, 10, 3);
+		this.astatine$emit(quad, 15, 2);
+		this.astatine$glyphs.vertices(quad);
 	}
 
 	@Unique
-	private void astatine$emit(int corner) {
+	private final int[] astatine$quad = new int[20];
+
+	@Unique
+	private void astatine$emit(int[] quad, int to, int corner) {
 		float[] corners = this.astatine$corners;
 		int at = corner * 5;
-		this.astatine$glyphs.vertex(corners[at], corners[at + 1], corners[at + 2]).texture(corners[at + 3], corners[at + 4]).nextVertex();
+		quad[to] = Float.floatToRawIntBits(corners[at]);
+		quad[to + 1] = Float.floatToRawIntBits(corners[at + 1]);
+		quad[to + 2] = Float.floatToRawIntBits(corners[at + 2]);
+		quad[to + 3] = Float.floatToRawIntBits(corners[at + 3]);
+		quad[to + 4] = Float.floatToRawIntBits(corners[at + 4]);
 	}
 
 	@Redirect(method = "drawLayer(Ljava/lang/String;Z)V", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/render/platform/GlStateManager;color4f(FFFF)V"))
@@ -123,6 +135,27 @@ public abstract class TextRendererMixin {
 		if (table == FORMATTING_CODES) {
 			return table.indexOf(Character.toLowerCase((char) character));
 		}
+		// luka (2026-12-01): the glyph table is 256 characters with non-Latin letters in it, so every character drawn was a
+		// scan of up to 256 UTF-16 chars (10 % of a tab list frame); an index built once answers the same (first match)
+		if (table.length() > 64 && character >= 0 && character <= 0xFFFF) {
+			short[] index = astatine$glyphIndex;
+			if (table != astatine$glyphTable) {
+				index = new short[0x10000];
+				java.util.Arrays.fill(index, (short) -1);
+				for (int i = table.length() - 1; i >= 0; i--) {
+					index[table.charAt(i)] = (short) i;
+				}
+				astatine$glyphIndex = index;
+				astatine$glyphTable = table;
+			}
+			return index[character];
+		}
 		return table.indexOf(character);
 	}
+
+	@Unique
+	private static String astatine$glyphTable;
+
+	@Unique
+	private static short[] astatine$glyphIndex;
 }

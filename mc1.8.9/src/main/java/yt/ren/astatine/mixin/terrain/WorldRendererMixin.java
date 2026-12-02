@@ -265,6 +265,8 @@ public abstract class WorldRendererMixin {
 		Shaderpacks.phase(WorldRenderingPhase.BLOCK_ENTITIES);
 		int count = TerrainRenderer.visibleCount();
 		long address = TerrainRenderer.visibleAddress();
+		net.minecraft.client.render.FrustumCuller frustum = culler != null && culler.getClass() == net.minecraft.client.render.FrustumCuller.class
+			? (net.minecraft.client.render.FrustumCuller) culler : null;
 		for (int i = 0; i < count; i++) {
 			long at = address + i * 12L;
 			List<BlockEntity> blockEntities = TerrainRenderer.blockEntities(Memory.INSTANCE.getInt(at), Memory.INSTANCE.getInt(at + 4), Memory.INSTANCE.getInt(at + 8));
@@ -272,9 +274,38 @@ public abstract class WorldRendererMixin {
 				continue;
 			}
 			for (BlockEntity blockEntity : blockEntities) {
+				if (!astatine$hasRenderer(blockEntity)) continue;
+				if (frustum != null && !(blockEntity instanceof net.minecraft.block.entity.BeaconBlockEntity)) {
+					BlockPos pos = blockEntity.getPos();
+					double x = pos.getX(), y = pos.getY(), z = pos.getZ();
+					if (!frustum.isVisible(x - 1, y - 1, z - 1, x + 2, y + 2, z + 2)) continue;
+				}
 				BlockEntityRenderDispatcher.INSTANCE.render(blockEntity, tickDelta, -1);
 			}
 		}
+		yt.ren.astatine.terrain.PistonGhosts.render();
+	}
+
+	/*
+	 * luka (2026-12-01, owner's lobby profile: block entities 26 % of the game thread). Vanilla hands every block entity of
+	 * a visible section to the dispatcher, which looks up its light and sets the colour before finding that hoppers, flower
+	 * pots, note blocks, dispensers and furnaces have nothing to draw, and walks the class chain again each time (a missing
+	 * renderer is not remembered). Those are skipped by class now. The rest are also tested against the view: a section
+	 * beside the camera is always visible, so a sign floor around the player was drawn behind them too. The box is a block
+	 * larger on every side for moving pistons and banners; beacons always draw (their beam). Only the plain view frustum
+	 * is used, a shader pack's shadow pass culls on its own.
+	 */
+	@Unique private static final java.util.Map<Class<?>, Boolean> astatine$renders = new java.util.IdentityHashMap<>();
+
+	@Unique
+	private static boolean astatine$hasRenderer(BlockEntity blockEntity) {
+		Class<? extends BlockEntity> type = blockEntity.getClass();
+		Boolean renders = astatine$renders.get(type);
+		if (renders == null) {
+			renders = BlockEntityRenderDispatcher.INSTANCE.getRenderer(type) != null;
+			astatine$renders.put(type, renders);
+		}
+		return renders;
 	}
 
 	@Inject(method = "renderSky", at = @At("HEAD"))

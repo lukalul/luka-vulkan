@@ -49,6 +49,51 @@ object GLState {
     private val operand = FloatArray(16)
     private val result = FloatArray(16)
 
+    // luka (2026-12-01, 120 armour stands: model part transforms and rotations were 45 % of the game thread). The same
+    // angles come back every frame (a standing model, a held item's fixed turns), so sine and cosine are kept per angle
+    // value in a small direct-mapped table; 0 needs no lookup at all.
+    private const val TRIG_SLOTS = 4096
+    private val trigKey = IntArray(TRIG_SLOTS * 2) { -1 }
+    private val trigSin = FloatArray(TRIG_SLOTS * 2)
+    private val trigCos = FloatArray(TRIG_SLOTS * 2)
+    private var lastSin = 0f
+    private var lastCos = 1f
+
+    /** Sets [lastSin] and [lastCos] for [value]; degrees selects the second table (keys are the raw float bits). */
+    private fun trig(value: Float, degrees: Boolean) {
+        if (value == 0f) {
+            lastSin = 0f
+            lastCos = 1f
+            return
+        }
+        val bits = java.lang.Float.floatToRawIntBits(value)
+        val slot = ((bits * -0x61c88647) ushr 20) + (if (degrees) TRIG_SLOTS else 0)
+        if (trigKey[slot] != bits) {
+            val radians = if (degrees) value * (Math.PI / 180.0) else value.toDouble()
+            trigSin[slot] = sin(radians).toFloat()
+            trigCos[slot] = cos(radians).toFloat()
+            trigKey[slot] = bits
+        }
+        lastSin = trigSin[slot]
+        lastCos = trigCos[slot]
+    }
+
+    /** Right-multiplies by a rotation about one axis (0 x, 1 y, 2 z): only two columns change. */
+    private fun rotateAxis(stack: Stack, axis: Int, s: Float, c: Float) {
+        val m = stack.data
+        val o = stack.offset
+        // columns a and b of the matrix mix: a' = a c + b s, b' = b c - a s (y turns the other way round)
+        val a = o + (if (axis == 0) 4 else 0)
+        val b = o + (if (axis == 2) 4 else 8)
+        val sign = if (axis == 1) -s else s
+        for (row in 0 until 4) {
+            val ma = m[a + row]
+            val mb = m[b + row]
+            m[a + row] = ma * c + mb * sign
+            m[b + row] = mb * c - ma * sign
+        }
+    }
+
     private fun current(): Stack = when (mode) {
         MODELVIEW -> modelView
         PROJECTION -> projection
@@ -104,6 +149,23 @@ object GLState {
     }
 
     fun rotate(angle: Float, x: Float, y: Float, z: Float) {
+        if (angle == 0f) return
+        // turns about one axis (nearly all of them): two columns, no 4x4 product
+        if (y == 0f && z == 0f && x != 0f) {
+            trig(angle, true)
+            rotateAxis(current(), 0, if (x > 0f) lastSin else -lastSin, lastCos)
+            return
+        }
+        if (x == 0f && z == 0f && y != 0f) {
+            trig(angle, true)
+            rotateAxis(current(), 1, if (y > 0f) lastSin else -lastSin, lastCos)
+            return
+        }
+        if (x == 0f && y == 0f && z != 0f) {
+            trig(angle, true)
+            rotateAxis(current(), 2, if (z > 0f) lastSin else -lastSin, lastCos)
+            return
+        }
         val length = sqrt(x * x + y * y + z * z)
         if (length == 0f) return
         val nx = x / length
@@ -133,13 +195,27 @@ object GLState {
         val stack = modelView
         val m = stack.data
         val o = stack.offset
-        for (row in 0 until 4) m[o + 12 + row] += m[o + row] * x + m[o + 4 + row] * y + m[o + 8 + row] * z
-        val sa = sin(rotationZ).toFloat()
-        val ca = cos(rotationZ).toFloat()
-        val sb = sin(rotationY).toFloat()
-        val cb = cos(rotationY).toFloat()
-        val sc = sin(rotationX).toFloat()
-        val cc = cos(rotationX).toFloat()
+        if (x != 0f || y != 0f || z != 0f) for (row in 0 until 4) m[o + 12 + row] += m[o + row] * x + m[o + 4 + row] * y + m[o + 8 + row] * z
+        val turns = (if (rotationZ != 0f) 1 else 0) + (if (rotationY != 0f) 1 else 0) + (if (rotationX != 0f) 1 else 0)
+        if (turns == 0) return
+        if (turns == 1) {
+            // one turn (most parts): as GL would do it, rotate(angle, axis)
+            when {
+                rotationZ != 0f -> { trig(rotationZ, false); rotateAxis(stack, 2, lastSin, lastCos) }
+                rotationY != 0f -> { trig(rotationY, false); rotateAxis(stack, 1, lastSin, lastCos) }
+                else -> { trig(rotationX, false); rotateAxis(stack, 0, lastSin, lastCos) }
+            }
+            return
+        }
+        trig(rotationZ, false)
+        val sa = lastSin
+        val ca = lastCos
+        trig(rotationY, false)
+        val sb = lastSin
+        val cb = lastCos
+        trig(rotationX, false)
+        val sc = lastSin
+        val cc = lastCos
         val r00 = ca * cb
         val r10 = sa * cb
         val r20 = -sb

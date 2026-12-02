@@ -151,6 +151,7 @@ object TerrainRenderer {
         forgetDirty()
         settle()
         Native.terrainClear()
+        PistonGhosts.clear()
         blockEntities.clear()
         globalBlockEntities.clear()
         world = null
@@ -165,8 +166,27 @@ object TerrainRenderer {
         failed.clear()
     }
 
+    // luka (2026-12-01): greedy meshing of the solid layer while fullbright is on (light is the same everywhere then).
+    // Checked a few times a second; a change rebuilds all terrain so no section keeps the other kind of mesh.
+    private var greedyCheckedAt = 0L
+    private var greedyOn = false
+
+    private fun updateGreedy(): Boolean {
+        val now = System.nanoTime()
+        if (now - greedyCheckedAt < 250_000_000L) return false
+        greedyCheckedAt = now
+        val wanted = System.getProperty("luka.fullbright") == "true" && System.getProperty("luka.greedyMeshing") != "false" &&
+            !Shaderpacks.isActive() && Native.terrainGreedyPossible()
+        if (wanted == greedyOn) return false
+        greedyOn = wanted
+        Native.terrainGreedy(wanted)
+        logger.info("Greedy meshing {}", if (wanted) "on (fullbright)" else "off")
+        return true
+    }
+
     @JvmStatic
     fun setup(camera: Entity, x: Double, y: Double, z: Double, tickDelta: Double, frame: Int, spectator: Boolean) {
+        if (updateGreedy()) renderer?.reload()
         val world = world ?: return
         forgetDirty()
         val now = System.nanoTime()
@@ -320,6 +340,7 @@ object TerrainRenderer {
             if (build.generation != generation) continue
             built++
             val key = key(build.x, build.y, build.z)
+            PistonGhosts.built(key, build.created)
             build.missing?.let { createMissingBlockEntities(it) }
             if (build.blockEntities.isEmpty()) blockEntities.remove(key) else blockEntities[key] = build.blockEntities
             val previous = globalBlockEntities[key] ?: emptyList()

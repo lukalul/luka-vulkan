@@ -19,6 +19,12 @@ public final class MainTarget {
 	private MainTarget() {
 	}
 
+	/** luka: forgets the wrapped picture (a shader pack was switched off); the next get() wraps it again. */
+	public static void forget() {
+		framebuffer = 0L;
+		colorView = null;
+	}
+
 	public static RenderTarget get() {
 		var holder = (FramebufferHolder) Minecraft.getInstance().getRenderTarget();
 		long current = holder.astatine$framebuffer();

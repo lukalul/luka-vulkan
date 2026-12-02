@@ -19,6 +19,9 @@ class SectionBuild(
     private val slice: WorldSlice,
 ) {
     val blockEntities = ArrayList<BlockEntity>()
+
+    /** luka: when the snapshot was taken (it is filled on the main thread just before this is made); see PistonGhosts. */
+    val created = System.nanoTime()
     val globalBlockEntities = ArrayList<BlockEntity>()
 
     /** luka: block entity blocks with no block entity yet. The game makes these on demand; only the main thread may do that here. */

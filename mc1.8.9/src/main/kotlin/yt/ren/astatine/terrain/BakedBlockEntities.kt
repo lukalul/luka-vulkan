@@ -1,14 +1,18 @@
 package yt.ren.astatine.terrain
 
+import net.minecraft.block.BannerBlock
 import net.minecraft.block.Block
 import net.minecraft.block.ChestBlock
 import net.minecraft.block.EnderChestBlock
+import net.minecraft.block.SkullBlock
 import net.minecraft.block.StandingSignBlock
 import net.minecraft.block.WallSignBlock
+import net.minecraft.block.entity.BannerBlockEntity
 import net.minecraft.block.entity.BlockEntity
 import net.minecraft.block.entity.ChestBlockEntity
 import net.minecraft.block.entity.EnderChestBlockEntity
 import net.minecraft.block.entity.SignBlockEntity
+import net.minecraft.block.entity.SkullBlockEntity
 import net.minecraft.block.state.BlockState
 import net.minecraft.client.render.model.ModelPart
 import net.minecraft.client.render.model.block.BakedModel
@@ -16,6 +20,9 @@ import net.minecraft.client.render.model.block.BakedQuad
 import net.minecraft.client.render.model.block.entity.ChestModel
 import net.minecraft.client.render.model.block.entity.LargeChestModel
 import net.minecraft.client.render.model.block.entity.SignModel
+import net.minecraft.client.render.model.block.entity.BannerModel
+import net.minecraft.client.render.model.block.entity.HumanoidSkullModel
+import net.minecraft.client.render.model.block.entity.SkullModel
 import net.minecraft.client.render.texture.TextureAtlas
 import net.minecraft.client.render.texture.TextureAtlasSprite
 import net.minecraft.client.resource.metadata.AnimationMetadata
@@ -48,6 +55,9 @@ object BakedBlockEntities {
     private const val SIGN = 3
     private val TEXTURES = arrayOf("entity/chest/normal", "entity/chest/trapped", "entity/chest/ender", "entity/sign")
     private val DOUBLE_TEXTURES = arrayOf("entity/chest/normal_double", "entity/chest/trapped_double")
+    /** Skull types 0..4 as the game numbers them: skeleton, wither skeleton, zombie, player (no owner: Steve), creeper. */
+    private const val BANNER_TEXTURE = "entity/banner_base"
+    private val SKULL_TEXTURES = arrayOf("entity/skeleton/skeleton", "entity/skeleton/wither_skeleton", "entity/zombie/zombie", "entity/steve", "entity/creeper/creeper")
     private val FACINGS = intArrayOf(2, 3, 4, 5)
 
     private const val NOT_BAKED = -1
@@ -63,6 +73,10 @@ object BakedBlockEntities {
     private var single = Array(3) { IntArray(4) { NOT_BAKED } }
     private var paired = Array(2) { Array(4) { IntArray(2) { NOT_BAKED } } }
     private var signs = IntArray(20) { NOT_BAKED }
+    /** skulls[type][0..15 floor rotation, 16..19 wall facing 2..5] */
+    private var skulls = Array(5) { IntArray(20) { NOT_BAKED } }
+    /** Banner pole and crossbar: banners[0..15 standing, 16..19 wall facing 2..5]; the cloth waves, so it stays dynamic. */
+    private var banners = IntArray(20) { NOT_BAKED }
 
     @JvmStatic
     fun active(): Boolean = enabled && !Shaderpacks.isActive() && !christmas
@@ -72,7 +86,7 @@ object BakedBlockEntities {
     fun registerSprites(atlas: TextureAtlas) {
         if (!enabled) return
         val sprites = (atlas as TextureAtlasSpritesAccessor).astatineSourcedSprites
-        for (name in TEXTURES + DOUBLE_TEXTURES) sprites.putIfAbsent("minecraft:$name", PaddedSprite("minecraft:$name"))
+        for (name in TEXTURES + DOUBLE_TEXTURES + SKULL_TEXTURES + BANNER_TEXTURE) sprites.putIfAbsent("minecraft:$name", PaddedSprite("minecraft:$name"))
     }
 
     private class PaddedSprite(name: String) : TextureAtlasSprite(name) {
@@ -125,15 +139,55 @@ object BakedBlockEntities {
                 newSigns[16 + f] = id(model(wall, sprite, signTransform(-angle, wall = true)))
             }
         }
+        // luka (2026-12-01, owner's lobby: skulls were 29 % of the block entities): mob skulls and owner-less player heads
+        val newSkulls = Array(5) { IntArray(20) { NOT_BAKED } }
+        val mobHead = SkullModel(0, 0, 64, 32)
+        val humanHead = HumanoidSkullModel()
+        val humanParts = listOf(humanHead.skull) + humanoidHat(humanHead)
+        for (type in 0 until 5) {
+            val sprite = sprite(atlas, SKULL_TEXTURES[type]) ?: continue
+            val parts = if (type == 2 || type == 3) humanParts else listOf(mobHead.skull)
+            for (rotation in 0 until 16) newSkulls[type][rotation] = id(model(parts, sprite, skullTransform(0.5, 0.0, 0.5, rotation * 360f / 16f)))
+            for (f in 0 until 4) {
+                newSkulls[type][16 + f] = id(when (FACINGS[f]) {
+                    2 -> model(parts, sprite, skullTransform(0.5, 0.25, 0.74, 0f))
+                    3 -> model(parts, sprite, skullTransform(0.5, 0.25, 0.26, 180f))
+                    4 -> model(parts, sprite, skullTransform(0.74, 0.25, 0.5, 270f))
+                    else -> model(parts, sprite, skullTransform(0.26, 0.25, 0.5, 90f))
+                })
+            }
+        }
+        val newBanners = IntArray(20) { NOT_BAKED }
+        sprite(atlas, BANNER_TEXTURE)?.let { sprite ->
+            val banner = BannerModel()
+            for (rotation in 0 until 16) newBanners[rotation] = id(model(listOf(banner.pole, banner.bar), sprite, bannerTransform(-(rotation * 360f / 16f), wall = false)))
+            for (f in 0 until 4) {
+                val angle = when (FACINGS[f]) { 2 -> 180f; 4 -> 90f; 5 -> -90f; else -> 0f }
+                newBanners[16 + f] = id(model(listOf(banner.bar), sprite, bannerTransform(-angle, wall = true)))
+            }
+        }
+        banners = newBanners
         single = newSingle
         paired = newPaired
         signs = newSigns
+        skulls = newSkulls
     }
 
     private fun sprite(atlas: TextureAtlas, name: String): PaddedSprite? = atlas.getSprite("minecraft:$name") as? PaddedSprite
 
     /** A chest or sign block always draws through a cutout pass so packs with see-through chests keep working. */
-    fun bakeable(block: Block): Boolean = enabled && (block is ChestBlock || block is EnderChestBlock || block is StandingSignBlock || block is WallSignBlock)
+    fun bakeable(block: Block): Boolean = enabled && (block is ChestBlock || block is EnderChestBlock || block is StandingSignBlock || block is WallSignBlock || block is SkullBlock || block is BannerBlock)
+
+    /** The hat layer of the humanoid head (a private part): found by type, so it works with any names. */
+    private fun humanoidHat(model: HumanoidSkullModel): List<ModelPart> {
+        for (field in HumanoidSkullModel::class.java.declaredFields) {
+            if (field.type == ModelPart::class.java) {
+                field.isAccessible = true
+                return listOfNotNull(field.get(model) as? ModelPart)
+            }
+        }
+        return emptyList()
+    }
 
     /** Returns the model to put in the chunk, or a negative code. [dynamic] tells the caller whether the normal renderer still runs. */
     class Result {
@@ -168,6 +222,21 @@ object BakedBlockEntities {
                 else signs[16 + index(state.get(WallSignBlock.FACING))]
                 (entity as LidBaked).`astatine$built`(result.model >= 0)
                 // text can arrive later without a chunk rebuild, so a sign stays on the renderer's list and only draws its words
+            }
+            is BannerBlockEntity -> {
+                val block = state.block
+                result.model = if (block is BannerBlock.Standing) banners[state.get(BannerBlock.ROTATION)]
+                else banners[16 + index(state.get(BannerBlock.FACING))]
+                (entity as LidBaked).`astatine$built`(result.model >= 0)
+                // the cloth waves with the world's time: the renderer keeps drawing it, without the pole and bar
+            }
+            is SkullBlockEntity -> {
+                // a head with an owner wears that player's skin, which is not in the atlas: drawn as before
+                val type = entity.type
+                if (type !in 0..4 || (type == 3 && entity.profile != null)) return
+                val facing = state.get(SkullBlock.FACING)
+                result.model = if (facing == Direction.UP) skulls[type][entity.rotation and 15] else skulls[type][16 + index(facing)]
+                result.dynamic = result.model < 0
             }
         }
     }
@@ -257,6 +326,18 @@ object BakedBlockEntities {
         if (wall) t.translate(0.0, -0.3125, -0.4375)
         return t.scale(size, -size, -size)
     }
+
+    /** As the banner renderer (the same 2/3 scale as signs; wall banners hang lower). */
+    private fun bannerTransform(angle: Float, wall: Boolean): Transform {
+        val size = 2.0 / 3.0
+        val t = if (wall) Transform().translate(0.5, -0.25 * size, 0.5).rotateY(angle).translate(0.0, -0.3125, -0.4375)
+        else Transform().translate(0.5, 0.75 * size, 0.5).rotateY(angle)
+        return t.scale(size, -size, -size)
+    }
+
+    /** As the skull renderer: moved to its spot, flipped (scale -1, -1, 1), turned by the skull's angle. */
+    private fun skullTransform(x: Double, y: Double, z: Double, angle: Float): Transform =
+        Transform().translate(x, y, z).scale(-1.0, -1.0, 1.0).rotateY(angle)
 
     private const val SCALE = 0.0625
 

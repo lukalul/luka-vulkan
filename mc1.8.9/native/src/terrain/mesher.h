@@ -6,10 +6,15 @@
 #include "terrain/vertex.h"
 #include "vulkan/staging_pool.h"
 
+#include <atomic>
 #include <memory>
 #include <vector>
 
 namespace at::terrain {
+    // luka (2026-12-01): greedy meshing, only while fullbright makes light the same everywhere. Set by the game
+    // (Native.terrainGreedy) together with a full terrain rebuild, so no section mixes both kinds of solid mesh.
+    inline std::atomic<bool> greedyMeshing{false};
+
     struct Snapshot;
 
     enum class SortMode : u8 { DISTANCE, NONE, PLANES };

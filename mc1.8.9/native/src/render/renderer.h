@@ -177,6 +177,8 @@ namespace at {
         void publish();
 
         void waitIdle();
+        // luka: low-latency mode, see commands.cpp
+        void latencyWait();
 
         void beginCapture();
 

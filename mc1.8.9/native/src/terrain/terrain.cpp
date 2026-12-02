@@ -7,6 +7,7 @@
 #include "render/blocks.h"
 #include "render/renderer.h"
 #include "terrain/snapshot.h"
+#include "terrain/mesher.h"
 #include "vulkan/device.h"
 #include "vulkan/frame.h"
 #include "vulkan/memory.h"
@@ -1159,6 +1160,9 @@ namespace at::terrain {
                                 (modelView[row] * fraction[0] + modelView[4 + row] * fraction[1] + modelView[8 + row] * fraction[2]);
             }
             std::memcpy(&drawRecord->modelView[12], adjusted, sizeof(adjusted));
+            // luka: the solid layer was meshed greedily: its light bits are repeat counts (terrain_fast.vert)
+            if (layerIndex == 0 && !shadowView && arenaUnits != EXTENDED_UNITS && greedyMeshing.load(std::memory_order_relaxed))
+                drawRecord->textures[2] |= 1 << 29;
         }
         bool facing = !translucent && !shadowView && renderer.state.cullsBack();
 
@@ -1404,7 +1408,8 @@ namespace at::terrain {
             for (const SectionLayer &layer: section->layers) any |= layer.vertices > 0;
             if (any) rendered++;
         }
-        return log::format("C: %u/%u,%u D: %d, B: %u, Q: %u, M: %lluMB", rendered, total, compiled, viewDistance, building, dirty,
-                           arena->usedVertices() * arenaUnits * sizeof(Vertex) >> 20);
+        return log::format("C: %u/%u,%u D: %d, B: %u, Q: %u, M: %lluMB, V: %lluk", rendered, total, compiled, viewDistance, building, dirty,
+                           arena->usedVertices() * arenaUnits * sizeof(Vertex) >> 20,
+                           static_cast<unsigned long long>(arena->usedVertices() / 1000));
     }
 } // namespace at::terrain
