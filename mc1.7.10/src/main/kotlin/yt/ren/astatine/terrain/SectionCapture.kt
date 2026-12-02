@@ -5,6 +5,7 @@ import net.minecraft.block.Blocks
 import net.minecraft.block.entity.BlockEntity
 import net.minecraft.block.material.Material
 import net.minecraft.client.Minecraft
+import net.minecraft.block.entity.SkullBlockEntity
 import net.minecraft.client.render.block.BlockRenderer
 import net.minecraft.client.render.block.entity.BlockEntityRenderDispatcher
 import net.minecraft.client.render.vertex.Tesselator
@@ -138,7 +139,12 @@ object SectionCapture {
                                     }
                                     if (block.hasBlockEntity()) {
                                         val entity = region.getBlockEntity(bx, by, bz)
-                                        if (entity != null && BlockEntityRenderDispatcher.INSTANCE.hasRenderer(entity)) entities += entity
+                                        if (SkullBake.bakes(entity)) {
+                                            // luka: part of the section's mesh, never drawn one by one
+                                            select(tesselator, TerrainRenderer.LAYER_CUTOUT, minX, minY, minZ)
+                                            SkullBake.emit(tesselator, entity as SkullBlockEntity, region.getBlockMetadata(bx, by, bz),
+                                                bx, by, bz, region.getLightColor(bx, by, bz, 0))
+                                        } else if (entity != null && BlockEntityRenderDispatcher.INSTANCE.hasRenderer(entity)) entities += entity
                                     }
                                 }
                                 val layer = block.renderLayer

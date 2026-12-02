@@ -19,6 +19,16 @@ layout(location = 1) out vec2 vTexCoord;
 layout(location = 2) flat out vec3 vFogColor;
 layout(location = 3) flat out ivec2 vTexture; // atlas index, alpha function
 layout(location = 4) flat out float vAlphaReference;
+// luka greedy meshing (only in the GREEDY build, used for the solid layer while greedy meshing is on): the sprite of a
+// merged face (min corner in 1/16384 atlas units, 14 bits each, and the size exponent in the top 4 bits); vTexture.y bit 3
+// marks a merged face, whose vTexCoord then holds the position in repeats. Without GREEDY this is the shader from before
+// greedy meshing: the extra input and branch cost every terrain pixel ~10 % of the terrain GPU time even when nothing
+// was merged (2026-12-02, ASTATINE_PROFILE on the 1.7.10 rig: gpu.terrain 40.3 vs 34.4 us per frame).
+#ifdef GREEDY
+layout(location = 5) flat out uint vTile;
+
+const int GREEDY_FLAG = 1 << 29;
+#endif
 
 const float POSITION_SCALE = 1.0 / 1024.0;
 const float POSITION_OFFSET = 8.0;
@@ -41,6 +51,28 @@ void main() {
 
     int flags = environment.flags.x;
     int textureFlags = draw.textures.z;
+#ifdef GREEDY
+    vTile = 0u;
+    bool merged = false;
+    vec2 repeatAt = vec2(0.0);
+    if ((textureFlags & GREEDY_FLAG) != 0) {
+        // the solid layer was meshed greedily under fullbright: the light bits hold the repeat counts and the sprite's
+        // size, and the light itself is the same everywhere
+        uvec2 fields = uvec2(inVertex.z >> 15, inVertex.z >> 21) & 63u;
+        light = vec2(240.0);
+        uvec2 repeats = fields & 15u;
+        if (repeats.x != 0u) {
+            uint exponent = (fields.x >> 4) | ((fields.y >> 4) << 2);
+            float size = float(1u << exponent);
+            bvec2 high = equal(uv >> 14u, uvec2(1u));
+            vec2 corner = vec2(uv & 0x3FFFu) + mix(vec2(-1.0), vec2(1.0), high);
+            uvec2 low = uvec2(max(corner - mix(vec2(0.0), vec2(size), high), vec2(0.0)));
+            vTile = low.x | (low.y << 14) | (exponent << 28);
+            repeatAt = mix(vec2(0.0), vec2(repeats), high);
+            merged = true;
+        }
+    }
+#endif
     vec3 color = unpackUnorm4x8(inVertex.w).rgb;
     if ((textureFlags & TEXTURE1) != 0) {
         vec4 lightCoord = environment.textureMatrix1 * vec4(light, 0.0, 1.0);
@@ -64,8 +96,16 @@ void main() {
 
     vColor = vec4(color, fog);
     vec4 atlasCoord = environment.textureMatrix0 * vec4(texCoord, 0.0, 1.0);
+#ifdef GREEDY
+    vTexCoord = merged ? repeatAt : atlasCoord.xy / atlasCoord.w;
+#else
     vTexCoord = atlasCoord.xy / atlasCoord.w;
+#endif
     vFogColor = environment.fogColor.rgb;
+#ifdef GREEDY
+    vTexture = ivec2(draw.textures.x, ((flags & ALPHA_TEST) != 0 ? environment.flags.y : 7) | (merged ? 8 : 0));
+#else
     vTexture = ivec2(draw.textures.x, (flags & ALPHA_TEST) != 0 ? environment.flags.y : 7);
+#endif
     vAlphaReference = environment.alphaReference.x;
 }

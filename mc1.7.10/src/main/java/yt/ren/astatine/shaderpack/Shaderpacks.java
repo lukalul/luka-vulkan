@@ -109,6 +109,13 @@ public class Shaderpacks {
 
 		boolean active = isActive();
 		renderThread(!active);
+		// luka: no pack draws now, so the game may draw straight into the window again. Iris has already torn the old
+		// pipeline down before this runs (wasActive reads false), so this goes by the result; the main target's cached
+		// view of the picture is dropped too, so the next pack wraps it again and that blocks drawing straight in as before
+		if (!active) {
+			yt.ren.astatine.backend.MainTarget.forget();
+			Native.allowDirect();
+		}
 		PbrTextures.clear();
 
 		if (active) {
@@ -317,7 +324,16 @@ public class Shaderpacks {
 		ShaderpackApi.applyPending();
 		SystemTimeUniforms.COUNTER.beginFrame();
 		SystemTimeUniforms.TIMER.beginFrame(System.nanoTime());
+		// luka: a pack was switched off (here, or by a reload): the game may draw straight into the window again
+		boolean active = isActive();
+		if (activeLastFrame && !active) {
+			yt.ren.astatine.backend.MainTarget.forget();
+			Native.allowDirect();
+		}
+		activeLastFrame = active;
 	}
+
+	private static boolean activeLastFrame;
 
 	public static void beginWorld(long framebuffer, float red, float green, float blue) {
 		if (!isActive() || world || framebuffer == 0L) {

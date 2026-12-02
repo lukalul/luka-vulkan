@@ -25,6 +25,21 @@ object Native {
     @JvmStatic
     external fun flush()
 
+    /** luka: greedy meshing of the solid layer (fullbright); rebuild all terrain after changing it. */
+    @JvmStatic
+    external fun terrainGreedy(on: Boolean)
+
+    @JvmStatic
+    external fun terrainGreedyPossible(): Boolean
+
+    /** luka: lets the game draw straight into the window again after a shader pack was switched off. */
+    @JvmStatic
+    external fun allowDirect()
+
+    /** luka: low-latency mode; waits for the queue and the GPU to finish the last frame. */
+    @JvmStatic
+    external fun latencyWait()
+
     @JvmStatic
     external fun present()
 

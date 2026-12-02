@@ -260,6 +260,8 @@ namespace at {
 
 
         i32 terrainLayer = -1;
+        // luka: set by Terrain::draw around bindState while it draws the greedy-meshed solid layer (key::TERRAIN_GREEDY)
+        bool terrainGreedy = false;
         bool externalPass = false;
         // luka: re-opens a shader pack's (external) render pass on a fresh command buffer, keeping what it drew. Set while
         // such a pass is open. A mid-frame submit (flush(): the upload stream ran full, which replay renders do as they

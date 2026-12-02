@@ -60,12 +60,13 @@ namespace at {
         return module("terrain_vert");
     }
 
-    VkShaderModule ShaderLibrary::terrainFastVertex() {
-        return module("terrain_fast_vert");
+    // luka: greedy = the GREEDY build of terrain_fast (merged faces of the greedy-meshed solid layer); plain otherwise
+    VkShaderModule ShaderLibrary::terrainFastVertex(bool greedy) {
+        return module(greedy ? "terrain_fast_vert_greedy" : "terrain_fast_vert");
     }
 
-    VkShaderModule ShaderLibrary::terrainFastFragment(bool noDiscard) {
-        return module(noDiscard ? "terrain_fast_frag_early" : "terrain_fast_frag");
+    VkShaderModule ShaderLibrary::terrainFastFragment(bool noDiscard, bool greedy) {
+        return module(std::string(noDiscard ? "terrain_fast_frag_early" : "terrain_fast_frag") + (greedy ? "_greedy" : ""));
     }
 
     // luka: ASTATINE_TERRAIN_SHADER=generic falls back to the general fixed-function fragment shader, for comparisons.
@@ -91,6 +92,9 @@ namespace at {
             terrainFastVertex();
             terrainFastFragment(false);
             terrainFastFragment(true);
+            terrainFastVertex(true);
+            terrainFastFragment(false, true);
+            terrainFastFragment(true, true);
         }
     }
 
@@ -428,7 +432,7 @@ namespace at {
         stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
         bool fastTerrain = vertexLayout.terrain && device.bindless && program == 0 && fastTerrainEnabled();
         stages[0].module = fastTerrain
-                               ? shaders.terrainFastVertex()
+                               ? shaders.terrainFastVertex(key::has(key, key::TERRAIN_GREEDY))
                                : vertexLayout.terrain
                                      ? shaders.terrainVertex()
                                      : shaders.vertex(vertexLayout.shaderMask, flat);
@@ -436,7 +440,7 @@ namespace at {
         stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
         stages[1].module = fastTerrain
-                               ? shaders.terrainFastFragment(key::has(key, key::NO_DISCARD))
+                               ? shaders.terrainFastFragment(key::has(key, key::NO_DISCARD), key::has(key, key::TERRAIN_GREEDY))
                                : program != 0
                                      ? shaders.program(program, device.bindless)
                                      : shaders.fragment(flat, device.bindless, key::has(key, key::NO_DISCARD));

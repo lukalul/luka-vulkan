@@ -130,12 +130,34 @@ object TerrainRenderer {
         important.clear()
         TerrainWorkers.reset()
         Native.terrainClear()
+        PistonGhosts.clear()
         blockEntities.clear()
         world = null
     }
 
+    // luka (2026-12-01): greedy meshing of the solid layer while fullbright is on (light is the same everywhere then).
+    // Checked a few times a second; a change rebuilds all terrain so no section keeps the other kind of mesh.
+    private var greedyCheckedAt = 0L
+    private var greedyOn = false
+
+    private fun updateGreedy(): Boolean {
+        val now = System.nanoTime()
+        if (now - greedyCheckedAt < 250_000_000L) return false
+        greedyCheckedAt = now
+        // luka (2026-12-02): off unless -Dluka.greedyMeshing=true. It never gained FPS (the game is not vertex-bound), and
+        // merged faces cost GPU time: the 1.7.10 rig's solid terrain took 40.5 us per frame with it, 34.5 without (live 34.5)
+        val wanted = System.getProperty("luka.fullbright") == "true" && System.getProperty("luka.greedyMeshing") == "true" &&
+            !Shaderpacks.isActive() && Native.terrainGreedyPossible()
+        if (wanted == greedyOn) return false
+        greedyOn = wanted
+        Native.terrainGreedy(wanted)
+        logger.info("Greedy meshing {}", if (wanted) "on (fullbright)" else "off")
+        return true
+    }
+
     @JvmStatic
     fun setup(camera: LivingEntity, tickDelta: Double) {
+        if (updateGreedy()) renderer?.reload()
         val world = world ?: return
         forgetDirty()
         val now = System.nanoTime()
@@ -297,6 +319,7 @@ object TerrainRenderer {
     private fun trackBlockEntities(x: Int, y: Int, z: Int, entities: List<BlockEntity>) {
         val renderer = renderer
         val key = key(x, y, z)
+        PistonGhosts.captured(key, System.nanoTime())
         val previous = blockEntities[key] ?: emptyList()
         if (renderer != null && (previous.isNotEmpty() || entities.isNotEmpty())) {
             val added = entities.filter { it !in previous }

@@ -11,9 +11,11 @@ layout(location = 1) in vec2 vTexCoord;
 layout(location = 2) flat in vec3 vFogColor;
 layout(location = 3) flat in ivec2 vTexture;
 layout(location = 4) flat in float vAlphaReference;
-layout(location = 5) flat in uint vTile; // see terrain_fast.vert
+#ifdef GREEDY
+layout(location = 5) flat in uint vTile; // see terrain_fast.vert (GREEDY build only)
 
 const float UV_SCALE = 1.0 / 16384.0;
+#endif
 
 layout(location = 0) out vec4 outColor;
 
@@ -22,10 +24,11 @@ layout(early_fragment_tests) in;
 #endif
 
 void main() {
-    // luka greedy meshing: a merged face repeats its sprite, so the coordinate (vTexCoord, in repeats) wraps inside the
+    // luka greedy meshing (GREEDY build): a merged face repeats its sprite, so the coordinate (vTexCoord, in repeats) wraps inside the
     // sprite; the gradients come from the unwrapped position, so mipmaps do not jump at the seams. The flag is flat, so
     // all four pixels of a quad take the same branch and the derivatives are valid in it.
     vec4 texel;
+#ifdef GREEDY
     if ((vTexture.y & 8) != 0) {
         vec2 corner = vec2(uvec2(vTile, vTile >> 14) & 0x3FFFu);
         float size = float(1u << (vTile >> 28));
@@ -36,8 +39,15 @@ void main() {
     } else {
         texel = texture(textures[nonuniformEXT(vTexture.x)], vTexCoord);
     }
+#else
+    texel = texture(textures[nonuniformEXT(vTexture.x)], vTexCoord);
+#endif
 #ifndef NO_DISCARD
+#ifdef GREEDY
     int alphaFunction = vTexture.y & 7;
+#else
+    int alphaFunction = vTexture.y;
+#endif
     if (alphaFunction == 4) {
         if (texel.a <= vAlphaReference) discard;
     } else if (alphaFunction != 7) {

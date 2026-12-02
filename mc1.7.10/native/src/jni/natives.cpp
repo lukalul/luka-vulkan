@@ -54,6 +54,36 @@ AT_EXPORT(jlong, streamAddress)(JNIEnv *
     return handle(Renderer::get().streamCell());
 }
 
+// luka (2026-12-01): a shader pack's passes and raw image handles stop the game from drawing straight into the window
+// for good (directBlocked). Once the pack is switched off nothing holds them any more, so drawing straight into the window
+// may start again instead of copying every frame until the next restart.
+AT_EXPORT(void, allowDirect)(JNIEnv *env, jclass) {
+    jvm::handled(env, [&] {
+        if (Renderer::ready()) Renderer::get().directBlocked.store(false, std::memory_order_relaxed);
+    });
+}
+
+// luka: greedy meshing of the solid layer (fullbright only); the caller rebuilds all terrain right after a change
+AT_EXPORT(void, terrainGreedy)(JNIEnv *, jclass, jboolean on) {
+    at::terrain::greedyMeshing.store(on != JNI_FALSE, std::memory_order_relaxed);
+}
+
+// luka: merged faces need the fast terrain shader (bindless textures, not ASTATINE_TERRAIN_SHADER=generic)
+AT_EXPORT(jboolean, terrainGreedyPossible)(JNIEnv *env, jclass) {
+    return jvm::handled(env, [&]() -> jboolean {
+        if (!Renderer::ready()) return JNI_FALSE;
+        const char *shader = std::getenv("ASTATINE_TERRAIN_SHADER");
+        if (shader && std::strcmp(shader, "generic") == 0) return JNI_FALSE;
+        return Renderer::get().context().textures->bindless() ? JNI_TRUE : JNI_FALSE;
+    });
+}
+
+AT_EXPORT(void, latencyWait)(JNIEnv *env, jclass) {
+    jvm::handled(env, [&] {
+        if (Renderer::ready()) Renderer::get().latencyWait();
+    });
+}
+
 AT_EXPORT(void, flush)(JNIEnv *env, jclass) {
     jvm::handled(env, [&] {
         if (Renderer::ready()) Renderer::get().publish();

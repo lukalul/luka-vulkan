@@ -6,6 +6,7 @@
 #include "render/renderer.h"
 #include "render/targets.h"
 #include "render/texture.h"
+#include "vulkan/frame.h"
 #include "terrain/terrain.h"
 
 #include <algorithm>
@@ -117,6 +118,19 @@ namespace at {
             queueIdle.wait(guard, [this] { return (queue.empty() && !executing) || !threadError.empty(); });
         }
         rethrow();
+    }
+
+    /*
+     * luka (2026-12-01, owner's list: a Reflex-style mode). Called by the game before it reads input for a frame: waits
+     * until every queued command has run and the GPU has finished the last frame, so the frame about to be made starts
+     * from input read with nothing in front of it. Costs frame rate whenever the GPU or the render thread is the slow
+     * side (they no longer overlap with the game); with a frame cap it costs nothing that the cap was not already taking.
+     */
+    void Renderer::latencyWait() {
+        waitIdle();
+        if (frames.empty()) return;
+        prof::Scope timed(prof::FENCE_WAIT);
+        waitFence(*contextValue->device, frames[(frameIndex + FRAMES - 1) % FRAMES]->fence, "the last frame (low latency)");
     }
 
     void Renderer::finishFrame() {

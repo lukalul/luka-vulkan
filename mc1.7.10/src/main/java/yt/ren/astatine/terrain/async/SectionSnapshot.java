@@ -80,6 +80,8 @@ public final class SectionSnapshot implements WorldView {
 						// updateShape, and their drawing sets every part's shape itself through the per-thread bounds,
 						// so they mesh on workers (ASTATINE_STAIRS_SYNC=1 keeps them on the game thread as before)
 						if (block instanceof PistonHeadBlock || STAIRS_SYNC && block instanceof StairsBlock) workerSafe = false;
+						// luka: baked skulls are written by the game thread's capture (SkullBake)
+						if (block instanceof net.minecraft.block.SkullBlock && yt.ren.astatine.terrain.SkullBake.active()) workerSafe = false;
 						if (block.hasBlockEntity()) {
 							// the same call the game thread's meshing makes; it may create the block entity
 							BlockEntity entity = region.getBlockEntity(wx, wy, wz);

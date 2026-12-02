@@ -1138,8 +1138,11 @@ namespace at::terrain {
         if (!renderer.prepare(commandBytes + 64, tableBytes)) return 0;
         lap.part(prof::PART + prof::DRAW_BIND);
         renderer.terrainLayer = static_cast<i32>(layerIndex);
+        // luka: the same condition that marks the draw record greedy below picks the GREEDY shader build
+        renderer.terrainGreedy = layerIndex == 0 && !shadowView && arenaUnits != EXTENDED_UNITS && greedyMeshing.load(std::memory_order_relaxed);
         bool bound = renderer.bindState(arenaUnits == EXTENDED_UNITS ? renderer.layouts.extendedTerrain() : renderer.layouts.terrain(),
                                         VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST);
+        renderer.terrainGreedy = false;
         renderer.terrainLayer = -1;
         if (!bound) return 0;
         renderer.state.dirty |= RenderState::TRANSFORM;

@@ -40,9 +40,9 @@ namespace at {
 
         VkShaderModule terrainVertex();
 
-        VkShaderModule terrainFastVertex();
+        VkShaderModule terrainFastVertex(bool greedy = false);
 
-        VkShaderModule terrainFastFragment(bool noDiscard);
+        VkShaderModule terrainFastFragment(bool noDiscard, bool greedy = false);
 
         void preload(bool bindless);
 

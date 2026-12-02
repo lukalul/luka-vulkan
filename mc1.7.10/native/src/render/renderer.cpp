@@ -1375,6 +1375,11 @@ namespace at {
             return true;
         }
         u64 pipelineKey = key::draw(state.pipelineState(), topology, target->pass.id, layout.id);
+        if (layout.terrain) {
+            // terrain ignores custom programs; their bits carry the greedy flag instead (key::TERRAIN_GREEDY)
+            pipelineKey &= ~(((1ull << key::CUSTOM_PROGRAM_BITS) - 1) << key::CUSTOM_PROGRAM_SHIFT);
+            if (terrainGreedy) pipelineKey |= key::TERRAIN_GREEDY;
+        }
         bindPipeline(context.pipelines->get(pipelineKey, layout, target->pass));
         useFixedSets();
         if (state.dirty & RenderState::VIEWPORT) {

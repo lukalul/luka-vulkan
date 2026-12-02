@@ -159,6 +159,10 @@ add_shader(terrain.vert vert "terrain_vert")
 add_shader(terrain_fast.vert vert "terrain_fast_vert")
 add_shader(terrain_fast.frag frag "terrain_fast_frag")
 add_shader(terrain_fast.frag frag "terrain_fast_frag_early" -DNO_DISCARD)
+# luka: the greedy-meshing build, only for the solid layer while greedy meshing is on (key::TERRAIN_GREEDY)
+add_shader(terrain_fast.vert vert "terrain_fast_vert_greedy" -DGREEDY)
+add_shader(terrain_fast.frag frag "terrain_fast_frag_greedy" -DGREEDY)
+add_shader(terrain_fast.frag frag "terrain_fast_frag_early_greedy" -DNO_DISCARD -DGREEDY)
 
 # luka: Vulkan versions of the few GLSL programs luka's mods use
 foreach (kind RANGE 1 3)

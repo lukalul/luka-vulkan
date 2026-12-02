@@ -26,6 +26,7 @@ public abstract class TextureAtlasCtmMixin {
 	private void astatine$ctmRegister(ResourceManager manager, CallbackInfo callback) {
 		if (this.type == 0) {
 			ConnectedTextures.register((TextureAtlas) (Object) this, this.sourcedSprites);
+			yt.ren.astatine.terrain.SkullBake.register(this.sourcedSprites);
 		}
 	}
 
@@ -33,6 +34,7 @@ public abstract class TextureAtlasCtmMixin {
 	private void astatine$ctmBake(ResourceManager manager, CallbackInfo callback) {
 		if (this.type == 0) {
 			ConnectedTextures.bake((TextureAtlas) (Object) this, this.sourcedSprites);
+			yt.ren.astatine.terrain.SkullBake.bake((TextureAtlas) (Object) this);
 		}
 	}
 
@@ -40,6 +42,11 @@ public abstract class TextureAtlasCtmMixin {
 	@Inject(method = "getResourceId", at = @At("HEAD"), cancellable = true, require = 0)
 	private void astatine$ctmPath(Identifier id, int mipmap, CallbackInfoReturnable<Identifier> callback) {
 		if (this.type == 0) {
+			Identifier skull = yt.ren.astatine.terrain.SkullBake.resource(id, mipmap);
+			if (skull != null) {
+				callback.setReturnValue(skull);
+				return;
+			}
 			Identifier tile = ConnectedTextures.resource(id, mipmap);
 			if (tile != null) {
 				callback.setReturnValue(tile);

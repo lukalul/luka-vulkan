@@ -112,4 +112,33 @@ public abstract class TextRendererMixin {
 		this.astatine$flush();
 		this.astatine$texture = null;
 	}
+
+	/*
+	 * luka (2026-12-01, as on 1.8.9): the glyph table is 256 characters with non-Latin letters in it, so every character
+	 * drawn was a scan of up to 256 UTF-16 chars (10 % of a tab list frame there); an index built once answers the same
+	 * (first match). Shorter tables (the formatting codes) keep indexOf.
+	 */
+	@Redirect(method = "drawLayer(Ljava/lang/String;Z)V", at = @At(value = "INVOKE", target = "Ljava/lang/String;indexOf(I)I"), require = 0)
+	private int astatine$indexOf(String table, int character) {
+		if (table.length() > 64 && character >= 0 && character <= 0xFFFF) {
+			short[] index = astatine$glyphIndex;
+			if (table != astatine$glyphTable) {
+				index = new short[0x10000];
+				java.util.Arrays.fill(index, (short) -1);
+				for (int i = table.length() - 1; i >= 0; i--) {
+					index[table.charAt(i)] = (short) i;
+				}
+				astatine$glyphIndex = index;
+				astatine$glyphTable = table;
+			}
+			return index[character];
+		}
+		return table.indexOf(character);
+	}
+
+	@org.spongepowered.asm.mixin.Unique
+	private static String astatine$glyphTable;
+
+	@org.spongepowered.asm.mixin.Unique
+	private static short[] astatine$glyphIndex;
 }

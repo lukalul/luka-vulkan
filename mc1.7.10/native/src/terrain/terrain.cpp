@@ -1166,8 +1166,11 @@ namespace at::terrain {
         if (!renderer.prepare(commandBytes + 64, tableBytes)) return 0;
         lap.part(prof::PART + prof::DRAW_BIND);
         renderer.terrainLayer = static_cast<i32>(layerIndex);
+        // luka: the same condition that marks the draw record greedy below picks the GREEDY shader build
+        renderer.terrainGreedy = layerIndex == 0 && !shadowView && arenaUnits != EXTENDED_UNITS && greedyMeshing.load(std::memory_order_relaxed);
         bool bound = renderer.bindState(arenaUnits == EXTENDED_UNITS ? renderer.layouts.extendedTerrain() : renderer.layouts.terrain(),
                                         VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST);
+        renderer.terrainGreedy = false;
         renderer.terrainLayer = -1;
         if (!bound) return 0;
         renderer.state.dirty |= RenderState::TRANSFORM;
@@ -1188,6 +1191,9 @@ namespace at::terrain {
                                 (modelView[row] * fraction[0] + modelView[4 + row] * fraction[1] + modelView[8 + row] * fraction[2]);
             }
             std::memcpy(&drawRecord->modelView[12], adjusted, sizeof(adjusted));
+            // luka: the solid layer was meshed greedily: its light bits are repeat counts (terrain_fast.vert)
+            if (layerIndex == 0 && !shadowView && arenaUnits != EXTENDED_UNITS && greedyMeshing.load(std::memory_order_relaxed))
+                drawRecord->textures[2] |= 1 << 29;
         }
         bool facing = !translucent && !shadowView && renderer.state.cullsBack();
 

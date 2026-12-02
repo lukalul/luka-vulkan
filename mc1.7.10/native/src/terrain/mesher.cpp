@@ -69,7 +69,23 @@ namespace at::terrain {
             {0, 1, 2, 3}, {2, 3, 0, 1}, {3, 0, 1, 2}, {0, 1, 2, 3}, {3, 0, 1, 2}, {1, 2, 3, 0}
         };
 
+        // luka: a full-block face waiting to be merged with its neighbours (greedy meshing)
+        struct GreedyFace {
+            float position[4][3];
+            float uv[4][2];
+            u32 color;
+            u8 bucket;
+            u8 axis;
+            u8 plane;
+            u8 a, b;
+            u8 corners;
+            bool uAlongA;
+            u8 exponent;
+        };
+
         struct Scratch {
+            std::vector<GreedyFace> greedy;
+            std::vector<u32> greedyOrder;
             u16 states[SIZE * SIZE * SIZE]{};
             u32 light[SIZE * SIZE * SIZE]{};
             std::vector<Vertex> buckets[LAYERS][BUCKETS];
@@ -959,6 +975,167 @@ namespace at::terrain {
         blockLight = tag >> 28;
     }
 
+    // ---- luka: greedy meshing for captured (1.7.10) quads, the same rules as the 1.8.9 block mesher ----
+
+    /** A face is merged only when it is a whole block face showing a whole sprite with one colour. */
+    static bool greedyCandidate(const float position[4][3], const u32 color[4], const float uv[4][2], u8 bucket,
+                                GreedyFace &face) {
+        if (bucket >= 6) return false;
+        if (color[0] != color[1] || color[0] != color[2] || color[0] != color[3]) return false;
+        int axis = -1;
+        for (int k = 0; k < 3; k++) {
+            if (position[0][k] == position[1][k] && position[0][k] == position[2][k] && position[0][k] == position[3][k]) {
+                axis = k;
+                break;
+            }
+        }
+        if (axis < 0) return false;
+        float plane = position[0][axis];
+        if (plane != std::floor(plane) || plane < 0.0f || plane > 16.0f) return false;
+        int ax = (axis + 1) % 3, bx = (axis + 2) % 3;
+        float minA = position[0][ax], maxA = minA, minB = position[0][bx], maxB = minB;
+        float minU = uv[0][0], maxU = minU, minV = uv[0][1], maxV = minV;
+        for (int i = 1; i < 4; i++) {
+            minA = std::min(minA, position[i][ax]);
+            maxA = std::max(maxA, position[i][ax]);
+            minB = std::min(minB, position[i][bx]);
+            maxB = std::max(maxB, position[i][bx]);
+            minU = std::min(minU, uv[i][0]);
+            maxU = std::max(maxU, uv[i][0]);
+            minV = std::min(minV, uv[i][1]);
+            maxV = std::max(maxV, uv[i][1]);
+        }
+        if (maxA - minA != 1.0f || maxB - minB != 1.0f || minA != std::floor(minA) || minB != std::floor(minB)) return false;
+        if (minA < 0.0f || minA > 15.0f || minB < 0.0f || minB > 15.0f) return false;
+        // a whole, square, power-of-two sprite on its own grid cell (so the shader can find it from one corner).
+        // The atlas insets every sprite by a hair (about a third of one 1/16384 unit at each side here); the
+        // shader rounds a corner back to the sprite's edge, so within one unit is the same sprite.
+        float du = (maxU - minU) * 16384.0f, dv = (maxV - minV) * 16384.0f;
+        if (du < 4.0f || std::abs(du - dv) > 1.0f) return false;
+        int exponent = static_cast<int>(std::lround(std::log2(du)));
+        if (exponent < 2 || exponent > 13 || std::abs(du - static_cast<float>(1 << exponent)) > 1.0f) return false;
+        float size = static_cast<float>(1 << exponent);
+        float startU = minU * 16384.0f, startV = minV * 16384.0f;
+        if (std::abs(startU - std::round(startU / size) * size) > 1.0f) return false;
+        if (std::abs(startV - std::round(startV / size) * size) > 1.0f) return false;
+        u8 corners = 0;
+        int uWithA = 0, uWithB = 0, vWithA = 0, vWithB = 0;
+        for (int i = 0; i < 4; i++) {
+            bool farA = position[i][ax] == maxA, farB = position[i][bx] == maxB;
+            bool highU = uv[i][0] == maxU, highV = uv[i][1] == maxV;
+            if (!farA && position[i][ax] != minA) return false;
+            if (!farB && position[i][bx] != minB) return false;
+            if (!highU && uv[i][0] != minU) return false;
+            if (!highV && uv[i][1] != minV) return false;
+            corners |= static_cast<u8>((farA ? 1 : 0) << i | (farB ? 1 : 0) << (4 + i));
+            uWithA += highU == farA ? 1 : -1;
+            uWithB += highU == farB ? 1 : -1;
+            vWithA += highV == farA ? 1 : -1;
+            vWithB += highV == farB ? 1 : -1;
+        }
+        // u must follow one axis (either way round) and v the other
+        bool uAlongA = std::abs(uWithA) == 4 && std::abs(vWithB) == 4;
+        bool uAlongB = std::abs(uWithB) == 4 && std::abs(vWithA) == 4;
+        if (!uAlongA && !uAlongB) return false;
+        std::memcpy(face.position, position, sizeof(face.position));
+        std::memcpy(face.uv, uv, sizeof(face.uv));
+        face.color = color[0];
+        face.bucket = bucket;
+        face.axis = static_cast<u8>(axis);
+        face.plane = static_cast<u8>(plane);
+        face.a = static_cast<u8>(minA);
+        face.b = static_cast<u8>(minB);
+        face.corners = corners;
+        face.uAlongA = uAlongA;
+        face.exponent = static_cast<u8>(exponent);
+        return true;
+    }
+
+    static bool greedySameLook(const GreedyFace &x, const GreedyFace &y) {
+        return x.color == y.color && x.corners == y.corners && x.uAlongA == y.uAlongA &&
+               std::memcmp(x.uv, y.uv, sizeof(x.uv)) == 0;
+    }
+
+    /** A merged face: corners moved out to the rectangle, repeat counts and sprite size in the light bits. */
+    static void greedyEmitMerged(Scratch &scratch, const GreedyFace &face, int width, int height) {
+        std::vector<Vertex> &out = scratch.buckets[0][face.bucket];
+        int ax = (face.axis + 1) % 3, bx = (face.axis + 2) % 3;
+        float centerU = (face.uv[0][0] + face.uv[1][0] + face.uv[2][0] + face.uv[3][0]) * 0.25f;
+        float centerV = (face.uv[0][1] + face.uv[1][1] + face.uv[2][1] + face.uv[3][1]) * 0.25f;
+        bool merged = width > 1 || height > 1;
+        u32 repeatU = static_cast<u32>(face.uAlongA ? width : height);
+        u32 repeatV = static_cast<u32>(face.uAlongA ? height : width);
+        u32 fieldA = merged ? (repeatU | (face.exponent & 3u) << 4) : 0u;
+        u32 fieldB = merged ? (repeatV | ((face.exponent >> 2) & 3u) << 4) : 0u;
+        for (int i = 0; i < 4; i++) {
+            float position[3] = {face.position[i][0], face.position[i][1], face.position[i][2]};
+            position[ax] = static_cast<float>(face.a + ((face.corners >> i) & 1 ? width : 0));
+            position[bx] = static_cast<float>(face.b + ((face.corners >> (4 + i)) & 1 ? height : 0));
+            // quantizeLight((4 n + 2) >> 2) gives back n exactly
+            out.push_back(packVertex(position[0], position[1], position[2], face.uv[i][0], face.uv[i][1], centerU,
+                                     centerV, face.color, fieldA * 4u, fieldB * 4u));
+        }
+    }
+
+    /** Joins neighbouring faces of the same look on the same plane into rectangles of up to 15 x 15. */
+    static void greedyFlush(Scratch &scratch) {
+        std::vector<GreedyFace> &faces = scratch.greedy;
+        if (faces.empty()) return;
+        std::vector<u32> &order = scratch.greedyOrder;
+        order.resize(faces.size());
+        std::iota(order.begin(), order.end(), 0u);
+        std::sort(order.begin(), order.end(), [&](u32 i, u32 j) {
+            const GreedyFace &x = faces[i], &y = faces[j];
+            if (x.bucket != y.bucket) return x.bucket < y.bucket;
+            if (x.axis != y.axis) return x.axis < y.axis;
+            return x.plane < y.plane;
+        });
+        i32 grid[16][16];
+        bool used[16][16];
+        std::size_t start = 0;
+        while (start < order.size()) {
+            const GreedyFace &first = faces[order[start]];
+            std::size_t end = start;
+            for (int i = 0; i < 16; i++) {
+                for (int j = 0; j < 16; j++) {
+                    grid[i][j] = -1;
+                    used[i][j] = false;
+                }
+            }
+            while (end < order.size()) {
+                const GreedyFace &face = faces[order[end]];
+                if (face.bucket != first.bucket || face.axis != first.axis || face.plane != first.plane) break;
+                if (grid[face.a][face.b] < 0) grid[face.a][face.b] = static_cast<i32>(order[end]);
+                else greedyEmitMerged(scratch, face, 1, 1); // two faces in one cell (should not happen): drawn on its own
+                end++;
+            }
+            for (int b = 0; b < 16; b++) {
+                for (int a = 0; a < 16; a++) {
+                    if (grid[a][b] < 0 || used[a][b]) continue;
+                    const GreedyFace &face = faces[static_cast<std::size_t>(grid[a][b])];
+                    auto fits = [&](int i, int j) {
+                        return grid[i][j] >= 0 && !used[i][j] && greedySameLook(faces[static_cast<std::size_t>(grid[i][j])], face);
+                    };
+                    int width = 1;
+                    while (a + width < 16 && width < 15 && fits(a + width, b)) width++;
+                    int height = 1;
+                    while (b + height < 16 && height < 15) {
+                        bool row = true;
+                        for (int k = 0; k < width && row; k++) row = fits(a + k, b + height);
+                        if (!row) break;
+                        height++;
+                    }
+                    for (int j = 0; j < height; j++) {
+                        for (int i = 0; i < width; i++) used[a + i][b + j] = true;
+                    }
+                    greedyEmitMerged(scratch, face, width, height);
+                }
+            }
+            start = end;
+        }
+    }
+
+
     // luka 1.7.10: packs one captured quad (see meshCaptured) into the same buckets the block mesher fills.
     static void appendCapturedQuad(Scratch &scratch, u32 layer, const u8 *record, const Tables *extendedTables) {
         float position[4][3], uv[4][2];
@@ -991,6 +1168,15 @@ namespace at::terrain {
                 else if (nx <= -axis) bucket = 4;
                 else if (nx >= axis) bucket = 5;
             }
+        }
+        if (layer == 0 && !extendedTables && greedyMeshing.load(std::memory_order_relaxed)) {
+            // luka: in greedy mode the solid layer's light bits carry merged faces' repeat counts (fullbright)
+            GreedyFace face{};
+            if (greedyCandidate(position, color, uv, bucket, face)) {
+                scratch.greedy.push_back(face);
+                return;
+            }
+            for (u32 &value: light) value = 0;
         }
         std::vector<Vertex> &out = scratch.buckets[layer][layer == TRANSLUCENT ? UNASSIGNED : bucket];
         float centerU = (uv[0][0] + uv[1][0] + uv[2][0] + uv[3][0]) * 0.25f;
@@ -1046,6 +1232,7 @@ namespace at::terrain {
         scratch.centroids.clear();
         scratch.quadPlanes.clear();
         scratch.quadAxes.clear();
+        scratch.greedy.clear();
         auto result = std::make_unique<MeshResult>();
         result->x = sectionX;
         result->y = sectionY;
@@ -1061,6 +1248,7 @@ namespace at::terrain {
             }
             any |= quads > 0;
         }
+        greedyFlush(scratch);
         result->empty = !any;
         finishLayers(*result, scratch, units, cameraX - static_cast<float>(sectionX * 16),
 

@@ -27,6 +27,9 @@ namespace at::key {
     // luka: a mod's own GLSL program, compiled at run time (custom_programs.h); 0 for none
     constexpr u32 CUSTOM_PROGRAM_SHIFT = 49;
     constexpr u32 CUSTOM_PROGRAM_BITS = 5;
+    // luka: terrain pipelines never use a custom program, so their first custom-program bit says "greedy-meshed solid
+    // layer": the terrain_fast shaders built with GREEDY. Every other terrain draw uses the plain build (2026-12-02).
+    constexpr u64 TERRAIN_GREEDY = 1ull << CUSTOM_PROGRAM_SHIFT;
     constexpr u32 LAYOUT_SHIFT = 54;
     constexpr u32 LAYOUT_BITS = 10;
 
