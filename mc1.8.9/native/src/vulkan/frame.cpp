@@ -73,11 +73,13 @@ namespace at {
         VkCommandBufferAllocateInfo bufferInfo{.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
         bufferInfo.commandPool = pool;
         bufferInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-        bufferInfo.commandBufferCount = 2;
-        VkCommandBuffer buffers[2];
+        bufferInfo.commandBufferCount = 4;
+        VkCommandBuffer buffers[4];
         check(vkAllocateCommandBuffers(device.handle, &bufferInfo, buffers), "vkAllocateCommandBuffers");
         setup = buffers[0];
         main = buffers[1];
+        tailSetup = buffers[2];
+        tailMain = buffers[3];
 
         VkFenceCreateInfo fenceInfo{.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
         fenceInfo.flags = VK_FENCE_CREATE_SIGNALED_BIT;

@@ -82,6 +82,8 @@ public final class SectionSnapshot implements WorldView {
 						if (block instanceof PistonHeadBlock || STAIRS_SYNC && block instanceof StairsBlock) workerSafe = false;
 						// luka: baked skulls are written by the game thread's capture (SkullBake)
 						if (block instanceof net.minecraft.block.SkullBlock && yt.ren.astatine.terrain.SkullBake.active()) workerSafe = false;
+						// luka (2026-12-02): and so are baked signs (SignBake reads the text and the font)
+						if (block instanceof net.minecraft.block.SignBlock && yt.ren.astatine.terrain.SignBake.active()) workerSafe = false;
 						if (block.hasBlockEntity()) {
 							// the same call the game thread's meshing makes; it may create the block entity
 							BlockEntity entity = region.getBlockEntity(wx, wy, wz);

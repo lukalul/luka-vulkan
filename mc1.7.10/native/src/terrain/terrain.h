@@ -7,12 +7,14 @@
 #include "terrain/culling.h"
 #include "terrain/mesher.h"
 #include "terrain/occlusion.h"
+#include "terrain/raster.h"
 #include "terrain/snapshot.h"
 #include "terrain/tables.h"
 #include "vulkan/staging_pool.h"
 #include "vulkan/memory.h"
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <thread>
@@ -94,6 +96,7 @@ namespace at {
             bool compiled = false;
             Visibility visibility = 0;
             std::unique_ptr<OpaqueMask> opaque;
+            std::vector<u32> occluders; // luka (2026-12-02): see raster.h
             SectionLayer layers[LAYERS];
             u32 frame = 0;
             u64 dirtySequence = 0;
@@ -343,6 +346,18 @@ namespace at {
             u32 drawnLastFrame = 0;
             u64 uploadedBytes = 0;
             Culler culler;
+            // luka (2026-12-02): raster occlusion test on the frustum-visible list (raster.h); ASTATINE_RASTER_CULL=off
+            OcclusionRaster raster;
+            float rasterYield = 0.1f;
+            u32 rasterPause = 0;
+            unsigned seenFlags = 0; // flags::generation when the visible list was last built
+            // tuning by frame time (Terrain::rasterTune)
+            void rasterTune();
+            std::chrono::steady_clock::time_point tuneLast{}, tuneHoldUntil{};
+            double tuneSum = 0.0, tuneWith = 0.0;
+            u32 tuneFrames = 0;
+            int tunePhase = 0;
+            bool tuneUseRaster = false, rasterTuned = true;
         };
     } // namespace terrain
 

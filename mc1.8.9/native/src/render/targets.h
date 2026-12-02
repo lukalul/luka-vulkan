@@ -117,6 +117,9 @@ namespace at {
         [[nodiscard]] bool vsyncEnabled() const { return vsync; }
 
         int imageIndex = -1;
+        // luka: called just before the window image is first asked for in a frame (Renderer::splitSubmit)
+        void (*beforeAcquire)(void *) = nullptr;
+        void *beforeAcquireOwner = nullptr;
         bool waited = false;
         VkSemaphore acquireSemaphore = VK_NULL_HANDLE;
 

@@ -2,6 +2,7 @@
 
 #include <cstdlib>
 
+#include "core/flags.h"
 #include "core/common.h"
 #include "core/vk.h"
 #include "render/blocks.h"
@@ -169,6 +170,10 @@ namespace at {
                              const i32 (&destinationRect)[4], bool linear);
 
         void flush();
+
+        // luka (2026-12-02): sends what the frame has so far before the window image is first needed (see .cpp)
+        void splitSubmit();
+        bool splitAllowed = true;
 
         void setVsync(bool enabled) const;
 
@@ -501,7 +506,7 @@ namespace at {
         // luka: SubFrame is rendering a replay (no direct drawing: the frame it reads back must be the one just drawn)
         std::atomic<bool> replayRendering{false};
         // Whether a frame can end up drawn straight into the window (readers of the game's picture ask this)
-        [[nodiscard]] bool directPossible() const { return directAllowed && !directBlocked.load(std::memory_order_relaxed); }
+        [[nodiscard]] bool directPossible() const { return flags::get(flags::DIRECT) && !directBlocked.load(std::memory_order_relaxed); }
 
     private:
         float clearColorValue[4] = {};

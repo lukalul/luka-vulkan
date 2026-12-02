@@ -2,6 +2,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <thread>
+#include "core/flags.h"
 #include "render/targets.h"
 #include "core/prof.h"
 
@@ -102,10 +103,7 @@ namespace at {
     bool SurfaceTarget::acquire() {
         prof::Scope timed(prof::ACQUIRE);
         // luka diagnostic: ASTATINE_PRESENT_EVERY=N shows only every Nth frame, to measure what presenting costs
-        static const int presentEvery = [] {
-            const char *value = std::getenv("ASTATINE_PRESENT_EVERY");
-            return value ? std::max(std::atoi(value), 1) : 1;
-        }();
+        const int presentEvery = std::max(1, flags::get(flags::PRESENT_EVERY)); // live (core/flags.h)
         if (presentEvery > 1 && frameCounter % presentEvery != 0) return false;
         for (int attempt = 0; attempt < 2; attempt++) {
             if (!valid && !recreate()) return false;

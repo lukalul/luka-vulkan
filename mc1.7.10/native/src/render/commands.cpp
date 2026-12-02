@@ -12,7 +12,35 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
+#include <filesystem>
 #include <string>
+
+namespace {
+    /*
+     * luka (2026-12-02, reports HK2FRDWK / WX7PAY4F: Intel Arc, three exits with code 1 on joining a server and no reason
+     * anywhere in the report): the game ends at once after a render-thread failure, so the reason only reached the
+     * console, which SEND LOGS did not include. It is also written as a crash report in the game folder (the working
+     * directory), which SEND LOGS includes and the launcher reads to explain the crash.
+     */
+    void writeCrashNote(const char *what) {
+        std::time_t now = std::time(nullptr);
+        std::tm local{};
+#ifdef _WIN32
+        localtime_s(&local, &now);
+#else
+        localtime_r(&now, &local);
+#endif
+        char name[96];
+        std::strftime(name, sizeof(name), "crash-reports/crash-%Y-%m-%d_%H.%M.%S-luka-renderer.txt", &local);
+        std::error_code ignored;
+        std::filesystem::create_directories("crash-reports", ignored);
+        if (FILE *file = std::fopen(name, "w")) {
+            std::fprintf(file, "---- luka Vulkan renderer crash ----\nRender thread failed: %s\n", what ? what : "?");
+            std::fclose(file);
+        }
+    }
+} // namespace
 
 namespace at {
     void Renderer::drain() {
@@ -77,10 +105,12 @@ namespace at {
             } catch (const std::exception &error) {
                 std::fprintf(stderr, "Render thread failed: %s\n", error.what());
                 std::fflush(stderr);
+                writeCrashNote(error.what());
                 std::_Exit(1);
             } catch (...) {
                 std::fprintf(stderr, "Render thread failed: unknown native error\n");
                 std::fflush(stderr);
+                writeCrashNote("unknown native error");
                 std::_Exit(1);
             }
             {

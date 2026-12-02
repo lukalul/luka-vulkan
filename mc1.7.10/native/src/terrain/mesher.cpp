@@ -1,5 +1,6 @@
 #include <cstring>
 #include "terrain/mesher.h"
+#include "terrain/raster.h"
 
 #include "terrain/snapshot.h"
 
@@ -837,10 +838,38 @@ namespace at::terrain {
                         }
                     }
                 }
+                renderExtras();
                 result.visibility = resolveVisibility(result.opaque, opaqueCount);
             }
 
             bool empty = true;
+
+            /** luka (2026-12-02): sign text baked into the chunk, in the cutout pass with the light of its sign. */
+            void renderExtras() {
+                for (const Snapshot::ExtraQuad &extra: snapshot.extras) {
+                    if (extra.index >= 4096) continue;
+                    int x = static_cast<int>(extra.index & 15), y = static_cast<int>(extra.index >> 8),
+                        z = static_cast<int>((extra.index >> 4) & 15);
+                    u16 raw = state(x, y, z);
+                    currentState = raw;
+                    currentFluid = false;
+                    currentLight = tables.blocks[raw].light;
+                    blockCenter[0] = static_cast<float>(x) + 0.5f;
+                    blockCenter[1] = static_cast<float>(y) + 0.5f;
+                    blockCenter[2] = static_cast<float>(z) + 0.5f;
+                    u32 light = blockLightColor(x, y, z);
+                    const u32 colors[4] = {extra.color, extra.color, extra.color, extra.color};
+                    const u32 lights[4] = {light, light, light, light};
+                    float position[4][3];
+                    for (int v = 0; v < 4; v++) {
+                        position[v][0] = static_cast<float>(x) + extra.position[v][0];
+                        position[v][1] = static_cast<float>(y) + extra.position[v][1];
+                        position[v][2] = static_cast<float>(z) + extra.position[v][2];
+                    }
+                    emit(2, position, colors, extra.uv, lights, bucketOf(position));
+                    empty = false;
+                }
+            }
 
         private:
             const Tables &tables;
@@ -917,6 +946,7 @@ namespace at::terrain {
         Builder builder(tables, snapshot, scratch);
         builder.build(*result);
         result->empty = builder.empty;
+        result->occluders = findOccluders(result->opaque);
         finishLayers(*result, scratch, tables.vertexUnits, cameraX - static_cast<float>(snapshot.sectionX * 16),
                      cameraY - static_cast<float>(snapshot.sectionY * 16), cameraZ - static_cast<float>(snapshot.sectionZ * 16));
         return result;
@@ -1239,6 +1269,7 @@ namespace at::terrain {
         result->z = sectionZ;
         result->version = version;
         result->opaque = opaque;
+        result->occluders = findOccluders(opaque); // luka (2026-12-02): raster occlusion (raster.h)
         result->visibility = resolveVisibility(result->opaque, opaqueCount);
         bool any = false;
         for (u32 layer = 0; layer < LAYERS; layer++) {

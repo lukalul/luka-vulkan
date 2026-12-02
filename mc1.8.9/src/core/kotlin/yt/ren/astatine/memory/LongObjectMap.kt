@@ -50,6 +50,17 @@ class LongObjectMap<T : Any>(capacity: Int = 256) {
         return null
     }
 
+    /** luka (2026-12-03): every entry, without allocating (for a per-frame pass). */
+    @Suppress("UNCHECKED_CAST")
+    inline fun forEachEntry(action: (Long, T) -> Unit) {
+        for (i in 0 until capacity()) if (usedAt(i)) action(keyAt(i), valueAt(i) as T)
+    }
+
+    fun capacity(): Int = keys.size
+    fun usedAt(i: Int): Boolean = used[i]
+    fun keyAt(i: Int): Long = keys[i]
+    fun valueAt(i: Int): Any? = values[i]
+
     fun clear() {
         used.fill(false)
         values.fill(null)

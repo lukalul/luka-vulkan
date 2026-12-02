@@ -41,7 +41,7 @@ object SkullBake {
     @Volatile private var quads: Array<Array<FloatArray>>? = null
 
     @JvmStatic
-    fun active(): Boolean = enabled && quads != null && !Shaderpacks.isActive()
+    fun active(): Boolean = enabled && yt.ren.astatine.compat.RigFlags.BAKE_SKULLS && quads != null && !Shaderpacks.isActive()
 
     private class PaddedSprite(name: String) : TextureAtlasSprite(name) {
         @JvmField var uScale = 1.0f

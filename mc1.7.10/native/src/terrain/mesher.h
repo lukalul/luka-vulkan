@@ -37,6 +37,7 @@ namespace at::terrain {
         LayerMesh layers[LAYERS];
         Visibility visibility = 0;
         OpaqueMask opaque{};
+        std::vector<u32> occluders; // luka (2026-12-02): boxes of opaque blocks for the raster occlusion test (raster.h)
         bool empty = true;
         bool urgent = false;
         u64 sequence = 0;

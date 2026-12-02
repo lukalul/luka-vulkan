@@ -39,6 +39,12 @@ namespace at {
         VkSemaphore imageAvailable = VK_NULL_HANDLE;
         VkQueryPool timestamps = VK_NULL_HANDLE;
         bool timed = false;
+        // luka (2026-12-02, owner: "buffer swapping is 100% a bottleneck"): the second command buffers of a frame
+        // that was split where it first touches the window image (Renderer::splitSubmit)
+        VkCommandBuffer tailSetup = VK_NULL_HANDLE;
+        VkCommandBuffer tailMain = VK_NULL_HANDLE;
+        bool split = false;
+        bool transferSubmitted = false;
         u64 submitNanos = 0; // luka profiler
         // luka profiler: timestamps written whenever the kind of GPU work changes (only with ASTATINE_PROFILE=1)
         static constexpr u32 ZONE_CAPACITY = 256;

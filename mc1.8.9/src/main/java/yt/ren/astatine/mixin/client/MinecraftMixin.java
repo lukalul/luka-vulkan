@@ -48,6 +48,7 @@ public abstract class MinecraftMixin {
 
 	@Inject(method = "tick", at = @At("HEAD"))
 	private void astatine$handleShaderpackKeys(CallbackInfo callback) {
+		// luka (2026-12-03): the F3 + M mesh dump (compat/MeshDump) is switched off for the release, owner: "remove the mesh dump for now"
 		if (Shaderpacks.isInitialized()) {
 			Iris.handleKeybinds((Minecraft) (Object) this);
 		}

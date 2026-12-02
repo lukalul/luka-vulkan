@@ -14,14 +14,86 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Final;
+import org.lwjgl.opengl.GL11;
+import yt.ren.astatine.compat.GLCompat;
+import yt.ren.astatine.extension.GlyphSink;
+import yt.ren.astatine.render.geometry.TextMeshes;
+import yt.ren.astatine.shaderpack.WorldDraws;
 
 @Mixin(TextRenderer.class)
-public abstract class TextRendererMixin {
+public abstract class TextRendererMixin implements GlyphSink {
 	@Unique
 	private static final String FORMATTING_CODES = "0123456789abcdefklmnor";
 
 	@Unique
 	private final BufferBuilder astatine$glyphs = new BufferBuilder(16384);
+
+	@Shadow private float x;
+	@Shadow private float y;
+	@Shadow private float r;
+	@Shadow private float g;
+	@Shadow private float b;
+	@Shadow private float a;
+	@Shadow @Final private TextureManager textureManager;
+
+	/** luka (2026-12-02): strings that stay the same are drawn from kept meshes (see TextMeshes). */
+	@Unique
+	private final TextMeshes astatine$texts = new TextMeshes();
+
+	@Inject(method = "drawLayer(Ljava/lang/String;FFIZ)I", at = @At("HEAD"), cancellable = true)
+	private void astatine$cachedText(String text, float x, float y, int color, boolean shadow, CallbackInfoReturnable<Integer> callback) {
+		if (text == null || !TextMeshes.enabled() || this.astatine$texts.recording != null || GLCompat.isCompiling()) return;
+		TextMeshes.Entry entry = this.astatine$texts.lookup(text, color, shadow);
+		if (entry == null) return;
+		if (entry.runs == null) {
+			this.astatine$texts.begin(entry, x, y); // drawn as usual below, and recorded on the way
+			return;
+		}
+		GlStateManager.pushMatrix();
+		GlStateManager.translatef(x, y, 0f);
+		Identifier bound = null;
+		TextMeshes.Run last = null;
+		for (TextMeshes.Run run : entry.runs) {
+			GlStateManager.color4f(run.r, run.g, run.b, run.a);
+			last = run;
+			if (run.mesh == 0) continue;
+			if (run.texture != null && run.texture != bound) {
+				this.textureManager.bind(run.texture);
+				bound = run.texture;
+			}
+			WorldDraws.drawMesh(run.mesh, GL11.GL_QUADS);
+		}
+		GlStateManager.popMatrix();
+		if (last != null) {
+			this.r = last.r;
+			this.g = last.g;
+			this.b = last.b;
+			this.a = last.a;
+		}
+		this.x = x + entry.advance;
+		this.y = y;
+		this.astatine$texture = null;
+		callback.setReturnValue((int) this.x);
+	}
+
+	@Inject(method = "drawLayer(Ljava/lang/String;FFIZ)I", at = @At("RETURN"))
+	private void astatine$recordedText(String text, float x, float y, int color, boolean shadow, CallbackInfoReturnable<Integer> callback) {
+		if (this.astatine$texts.recording != null) this.astatine$texts.end(this.x - x);
+	}
+
+	@Inject(method = "drawLayer(Ljava/lang/String;Z)V", at = @At("HEAD"))
+	private void astatine$textColor(String text, boolean shadow, CallbackInfo callback) {
+		GlyphSink.Current.sink = this;
+		if (this.astatine$texts.recording != null) this.astatine$texts.startColor(this.r, this.g, this.b, this.a);
+	}
+
+	@Inject(method = {"reload", "setUnicode"}, at = @At("RETURN"))
+	private void astatine$forgetTexts(CallbackInfo callback) {
+		this.astatine$texts.clear();
+	}
 
 	@Unique
 	private final BufferUploader astatine$uploader = new BufferUploader();
@@ -51,6 +123,7 @@ public abstract class TextRendererMixin {
 	private void astatine$bindFont(TextureManager textureManager, Identifier texture) {
 		if (texture != this.astatine$texture) {
 			this.astatine$flush();
+			if (this.astatine$texts.recording != null) this.astatine$texts.texture(texture);
 			textureManager.bind(texture);
 			this.astatine$texture = texture;
 		}
@@ -91,6 +164,7 @@ public abstract class TextRendererMixin {
 		this.astatine$emit(quad, 10, 3);
 		this.astatine$emit(quad, 15, 2);
 		this.astatine$glyphs.vertices(quad);
+		if (this.astatine$texts.recording != null) this.astatine$texts.quad(quad);
 	}
 
 	@Unique
@@ -110,12 +184,14 @@ public abstract class TextRendererMixin {
 	@Redirect(method = "drawLayer(Ljava/lang/String;Z)V", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/render/platform/GlStateManager;color4f(FFFF)V"))
 	private void astatine$color(float r, float g, float b, float a) {
 		this.astatine$flush();
+		if (this.astatine$texts.recording != null) this.astatine$texts.color(r, g, b, a);
 		GlStateManager.color4f(r, g, b, a);
 	}
 
 	@Redirect(method = "drawLayer(Ljava/lang/String;Z)V", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/render/platform/GlStateManager;disableTexture()V"))
 	private void astatine$disableTexture() {
 		this.astatine$flush();
+		if (this.astatine$texts.recording != null) this.astatine$texts.fail();
 		GlStateManager.disableTexture();
 	}
 
@@ -123,6 +199,33 @@ public abstract class TextRendererMixin {
 	private void astatine$finish(String text, boolean shadow, CallbackInfo callback) {
 		this.astatine$flush();
 		this.astatine$texture = null;
+		GlyphSink.Current.sink = null;
+	}
+
+	// luka (2026-12-03): customcolors' HD-font glyphs arrive here through HdTextMixin (see GlyphSink)
+	@Override
+	public void astatine$glyphTexture(Identifier texture) {
+		this.astatine$bindFont(this.textureManager, texture);
+	}
+
+	@Override
+	public void astatine$glyphBegin() {
+		this.astatine$corner = 0;
+	}
+
+	@Override
+	public void astatine$glyphTexCoord(float u, float v) {
+		this.astatine$texCoord(u, v);
+	}
+
+	@Override
+	public void astatine$glyphVertex(float x, float y, float z) {
+		this.astatine$vertex(x, y, z);
+	}
+
+	@Override
+	public void astatine$glyphEnd() {
+		this.astatine$end();
 	}
 
 	@Redirect(method = "drawLayer(Ljava/lang/String;Z)V", at = @At(value = "INVOKE", target = "Ljava/lang/String;toLowerCase(Ljava/util/Locale;)Ljava/lang/String;"))

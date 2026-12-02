@@ -13,13 +13,18 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import yt.ren.astatine.compat.GLCompat;
+import yt.ren.astatine.extension.GlyphSink;
+import yt.ren.astatine.render.geometry.TextMeshes;
+import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Final;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
  * 1.7.10 draws every glyph with its own glBegin/glEnd. These redirects batch consecutive glyphs into one draw, flushing
  * whenever the colour, texture or a textured-off rectangle (underline, strikethrough) forces a break.
  */
 @Mixin(TextRenderer.class)
-public abstract class TextRendererMixin {
+public abstract class TextRendererMixin implements GlyphSink {
 	@Unique
 	private static final int STRIDE = 20;
 
@@ -38,6 +43,73 @@ public abstract class TextRendererMixin {
 	@Unique
 	private Identifier astatine$texture;
 
+	@Shadow private float x;
+	@Shadow private float y;
+	@Shadow private float r;
+	@Shadow private float g;
+	@Shadow private float b;
+	@Shadow private float a;
+	@Shadow @Final private TextureManager textureManager;
+
+	/** luka (2026-12-02, as on 1.8.9): strings that stay the same are drawn from kept meshes (see TextMeshes). */
+	@Unique
+	private final TextMeshes astatine$texts = new TextMeshes();
+
+	@Unique
+	private final int[] astatine$quad = new int[20];
+
+	@Inject(method = "drawLayer(Ljava/lang/String;IIIZ)I", at = @At("HEAD"), cancellable = true)
+	private void astatine$cachedText(String text, int x, int y, int color, boolean shadow, CallbackInfoReturnable<Integer> callback) {
+		if (text == null || !TextMeshes.enabled() || this.astatine$texts.recording != null || GLCompat.isCompiling()) return;
+		TextMeshes.Entry entry = this.astatine$texts.lookup(text, color, shadow);
+		if (entry == null) return;
+		if (entry.runs == null) {
+			this.astatine$texts.begin(entry, x, y); // drawn as usual below, and recorded on the way
+			return;
+		}
+		GL11.glPushMatrix();
+		GL11.glTranslatef(x, y, 0f);
+		Identifier bound = null;
+		TextMeshes.Run last = null;
+		for (TextMeshes.Run run : entry.runs) {
+			GL11.glColor4f(run.r, run.g, run.b, run.a);
+			last = run;
+			if (run.mesh == 0) continue;
+			if (run.texture != null && run.texture != bound) {
+				this.textureManager.bind(run.texture);
+				bound = run.texture;
+			}
+			GLCompat.drawKeptMesh(run.mesh, 7);
+		}
+		GL11.glPopMatrix();
+		if (last != null) {
+			this.r = last.r;
+			this.g = last.g;
+			this.b = last.b;
+			this.a = last.a;
+		}
+		this.x = x + entry.advance;
+		this.y = y;
+		this.astatine$texture = null;
+		callback.setReturnValue((int) this.x);
+	}
+
+	@Inject(method = "drawLayer(Ljava/lang/String;IIIZ)I", at = @At("RETURN"))
+	private void astatine$recordedText(String text, int x, int y, int color, boolean shadow, CallbackInfoReturnable<Integer> callback) {
+		if (this.astatine$texts.recording != null) this.astatine$texts.end(this.x - x);
+	}
+
+	@Inject(method = "drawLayer(Ljava/lang/String;Z)V", at = @At("HEAD"))
+	private void astatine$textColor(String text, boolean shadow, CallbackInfo callback) {
+		GlyphSink.Current.sink = this;
+		if (this.astatine$texts.recording != null) this.astatine$texts.startColor(this.r, this.g, this.b, this.a);
+	}
+
+	@Inject(method = {"reload", "setUnicode"}, at = @At("RETURN"))
+	private void astatine$forgetTexts(CallbackInfo callback) {
+		this.astatine$texts.clear();
+	}
+
 	@Unique
 	private void astatine$flush() {
 		if (this.astatine$vertices > 0) {
@@ -51,6 +123,7 @@ public abstract class TextRendererMixin {
 	private void astatine$bindFont(TextureManager textureManager, Identifier texture) {
 		if (texture != this.astatine$texture) {
 			this.astatine$flush();
+			if (this.astatine$texts.recording != null) this.astatine$texts.texture(texture);
 			textureManager.bind(texture);
 			this.astatine$texture = texture;
 		}
@@ -86,6 +159,15 @@ public abstract class TextRendererMixin {
 		this.astatine$emit(3);
 		this.astatine$emit(2);
 		this.astatine$vertices += 4;
+		if (this.astatine$texts.recording != null) {
+			int[] quad = this.astatine$quad;
+			float[] corners = this.astatine$corners;
+			int to = 0;
+			for (int corner : new int[] {0, 1, 3, 2}) {
+				for (int i = 0; i < 5; i++) quad[to++] = Float.floatToRawIntBits(corners[corner * 5 + i]);
+			}
+			this.astatine$texts.quad(quad);
+		}
 	}
 
 	@Unique
@@ -98,12 +180,14 @@ public abstract class TextRendererMixin {
 	@Redirect(method = "drawLayer(Ljava/lang/String;Z)V", at = @At(value = "INVOKE", target = "Lorg/lwjgl/opengl/GL11;glColor4f(FFFF)V"))
 	private void astatine$color(float r, float g, float b, float a) {
 		this.astatine$flush();
+		if (this.astatine$texts.recording != null) this.astatine$texts.color(r, g, b, a);
 		GL11.glColor4f(r, g, b, a);
 	}
 
 	@Redirect(method = "drawLayer(Ljava/lang/String;Z)V", at = @At(value = "INVOKE", target = "Lorg/lwjgl/opengl/GL11;glDisable(I)V"))
 	private void astatine$disable(int capability) {
 		this.astatine$flush();
+		if (this.astatine$texts.recording != null) this.astatine$texts.fail(); // an underline or strikethrough line
 		GL11.glDisable(capability);
 	}
 
@@ -111,6 +195,33 @@ public abstract class TextRendererMixin {
 	private void astatine$finish(String text, boolean shadow, CallbackInfo callback) {
 		this.astatine$flush();
 		this.astatine$texture = null;
+		GlyphSink.Current.sink = null;
+	}
+
+	// luka (2026-12-03, as on 1.8.9): customcolors' HD-font glyphs arrive here through HdTextMixin (see GlyphSink)
+	@Override
+	public void astatine$glyphTexture(Identifier texture) {
+		this.astatine$bindFont(this.textureManager, texture);
+	}
+
+	@Override
+	public void astatine$glyphBegin() {
+		this.astatine$corner = 0;
+	}
+
+	@Override
+	public void astatine$glyphTexCoord(float u, float v) {
+		this.astatine$texCoord(u, v);
+	}
+
+	@Override
+	public void astatine$glyphVertex(float x, float y, float z) {
+		this.astatine$vertex(x, y, z);
+	}
+
+	@Override
+	public void astatine$glyphEnd() {
+		this.astatine$end();
 	}
 
 	/*

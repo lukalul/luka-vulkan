@@ -33,7 +33,13 @@ namespace at {
                                : current.height;
         if (extentWidth == 0 || extentHeight == 0) return false;
 
-        u32 imageCount = capabilities.minImageCount + 1;
+        // luka (2026-12-02): ASTATINE_SWAP_IMAGES=N asks for the driver's minimum + N window images (default 1)
+        static const u32 extraImages = [] {
+            const char *value = std::getenv("ASTATINE_SWAP_IMAGES");
+            long n = value ? std::strtol(value, nullptr, 10) : 1;
+            return static_cast<u32>(n < 0 ? 0 : n > 6 ? 6 : n);
+        }();
+        u32 imageCount = capabilities.minImageCount + extraImages;
         if (capabilities.maxImageCount > 0 && imageCount > capabilities.maxImageCount)
             imageCount = capabilities.maxImageCount;
         VkCompositeAlphaFlagBitsKHR compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;

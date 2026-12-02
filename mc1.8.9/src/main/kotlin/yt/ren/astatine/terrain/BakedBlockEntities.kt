@@ -79,14 +79,14 @@ object BakedBlockEntities {
     private var banners = IntArray(20) { NOT_BAKED }
 
     @JvmStatic
-    fun active(): Boolean = enabled && !Shaderpacks.isActive() && !christmas
+    fun active(): Boolean = enabled && yt.ren.astatine.compat.RigFlags.BAKE_BLOCK_ENTITIES && !Shaderpacks.isActive() && !christmas
 
     /** Puts the entity textures in the block atlas, padded square so the stitcher accepts the wide double chest and sign images. */
     @JvmStatic
     fun registerSprites(atlas: TextureAtlas) {
         if (!enabled) return
         val sprites = (atlas as TextureAtlasSpritesAccessor).astatineSourcedSprites
-        for (name in TEXTURES + DOUBLE_TEXTURES + SKULL_TEXTURES + BANNER_TEXTURE) sprites.putIfAbsent("minecraft:$name", PaddedSprite("minecraft:$name"))
+        for (name in TEXTURES + DOUBLE_TEXTURES + SKULL_TEXTURES + BANNER_TEXTURE + FONT_TEXTURE) sprites.putIfAbsent("minecraft:$name", PaddedSprite("minecraft:$name"))
     }
 
     private class PaddedSprite(name: String) : TextureAtlasSprite(name) {
@@ -167,10 +167,167 @@ object BakedBlockEntities {
             }
         }
         banners = newBanners
+        font = sprite(atlas, FONT_TEXTURE)
+        textTransforms = Array(20) { i ->
+            if (i < 16) signTextTransform(-(i * 360f / 16f), wall = false)
+            else signTextTransform(-when (FACINGS[i - 16]) { 2 -> 180f; 4 -> 90f; 5 -> -90f; else -> 0f }, wall = true)
+        }
         single = newSingle
         paired = newPaired
         signs = newSigns
         skulls = newSkulls
+    }
+
+    // ---- sign text in the chunk (2026-12-02) ----
+
+    /*
+     * luka (2026-12-02, owner: "bake signs with text by putting the text texture on top of the sign texture and rendering
+     * that as a block"): the game's font image is in the block atlas, and a sign's words become quads of the chunk mesh
+     * (cutout pass, the sign's light), placed exactly as the sign renderer places them. Only text the plain font draws the
+     * same way every frame: printable ASCII, colours, bold and italic. Unicode font, right-to-left mode, random (§k),
+     * underlined or struck-through text, and anything the width check disagrees with (a mod changing the text as it is
+     * drawn, such as a nick hider) stay with the sign renderer. ASTATINE_BAKE_SIGN_TEXT=off turns this off.
+     */
+    private const val FONT_TEXTURE = "font/ascii"
+    @Volatile private var font: PaddedSprite? = null
+    @Volatile private var textTransforms: Array<Transform> = emptyArray()
+
+    /** As the sign renderer: the sign's place and turn, then 0.5 up and 0.07 out (times 2/3), then 1/96 block per font pixel. */
+    private fun signTextTransform(angle: Float, wall: Boolean): Transform {
+        val size = 2.0 / 3.0
+        val t = Transform().translate(0.5, 0.75 * size, 0.5).rotateY(angle)
+        if (wall) t.translate(0.0, -0.3125, -0.4375)
+        val f3 = 0.015625 * size
+        return t.translate(0.0, 0.5 * size, 0.07 * size).scale(f3, -f3, f3)
+    }
+
+    /**
+     * Called by the chunk builder for a sign whose board is in the chunk: puts its words into [out] when they can be,
+     * and tells the sign what was decided. [index] is the block's place in the section (y << 8 | z << 4 | x).
+     */
+    @JvmStatic
+    fun signText(sign: SignBlockEntity, state: BlockState, index: Int, out: TextQuads) {
+        val lines = sign.lines.copyOf()
+        val holder = sign as yt.ren.astatine.extension.SignTextBaked
+        val start = out.count
+        val baked = yt.ren.astatine.compat.RigFlags.BAKE_SIGN_TEXT && bakeText(lines, state, index, out)
+        if (!baked) out.count = start
+        holder.`astatine$textBuilt`(lines, baked)
+    }
+
+    private fun bakeText(lines: Array<net.minecraft.text.Text?>, state: BlockState, index: Int, out: TextQuads): Boolean {
+        val sprite = font ?: return false
+        val transforms = textTransforms
+        if (transforms.size != 20 || lines.size != 4) return false
+        val renderer = net.minecraft.client.Minecraft.getInstance().textRenderer ?: return false
+        if (renderer.unicode || renderer.isBidirectional) return false
+        val block = state.block
+        val t = if (block is StandingSignBlock) transforms[state.get(StandingSignBlock.ROTATION)]
+        else transforms[16 + facingIndex(state.get(WallSignBlock.FACING))]
+        // the side the words face: the transform's +z, as the board's front
+        val frontX = t.m[2]; val frontY = t.m[6]; val frontZ = t.m[10]
+        // the sign renderer gives the words a normal of length 1/96 (glNormal3f(0, 0, -f3)): no diffuse light reaches them,
+        // only the ambient 0.4 (rig, 2026-12-02: red text came out 103/255 at every angle, the earlier lit guess 0.57-0.75)
+        val shade = 0.4f
+        for (line in 0 until 4) {
+            val text = lines[line] ?: continue
+            val wrapped = net.minecraft.client.render.TextRenderUtils.wrapText(text, 90, renderer, false, true)
+            val s = if (wrapped != null && wrapped.isNotEmpty()) wrapped[0].formattedString else ""
+            if (s.isEmpty()) continue
+            val width = renderer.getWidth(s)
+            if (!line(s, -width / 2, line * 10 - 20, width, renderer, sprite, t, frontX, frontY, frontZ, shade, index, out)) return false
+        }
+        return true
+    }
+
+    /** One line as the font draws it (renderStringAtPos with the plain font, no shadow). False when it cannot be baked. */
+    private fun line(s: String, x0: Int, y: Int, width: Int, renderer: net.minecraft.client.render.TextRenderer, sprite: PaddedSprite,
+                     t: Transform, fx: Double, fy: Double, fz: Double, shade: Float, index: Int, out: TextQuads): Boolean {
+        var x = x0.toFloat()
+        var color = 0xFF000000.toInt()
+        var bold = false
+        var italic = false
+        var measured = 0
+        var i = 0
+        while (i < s.length) {
+            val c = s[i]
+            if (c == '§' && i + 1 < s.length) {
+                val code = "0123456789abcdefklmnor".indexOf(s[i + 1].lowercaseChar())
+                when {
+                    code in 0..15 -> { color = formattingColor(code); bold = false; italic = false }
+                    code == 17 -> bold = true
+                    code == 20 -> italic = true
+                    code == 21 -> { color = 0xFF000000.toInt(); bold = false; italic = false }
+                    else -> return false // random, struck through, underlined, or an unknown code
+                }
+                i += 2
+                continue
+            }
+            if (c.code !in 32..126) return false
+            val advance = renderer.getWidth(c)
+            if (advance < 0) return false
+            if (c != ' ') {
+                glyph(c.code, x, y.toFloat(), advance, italic, color, shade, sprite, t, fx, fy, fz, index, out)
+                if (bold) glyph(c.code, x + 1f, y.toFloat(), advance, italic, color, shade, sprite, t, fx, fy, fz, index, out)
+            }
+            val step = advance + if (bold) 1 else 0
+            x += step
+            measured += step
+            i++
+        }
+        return measured == width
+    }
+
+    private fun glyph(code: Int, x: Float, y: Float, advance: Int, italic: Boolean, argb: Int, shade: Float, sprite: PaddedSprite,
+                      t: Transform, fx: Double, fy: Double, fz: Double, index: Int, out: TextQuads) {
+        // several chunk builders run at once: nothing shared here
+        val glyphX = FloatArray(4); val glyphY = FloatArray(4); val glyphZ = FloatArray(4)
+        val glyphU = FloatArray(4); val glyphV = FloatArray(4)
+        val k = if (italic) 1f else 0f
+        val f = advance - 0.01f
+        val u0 = (code % 16 * 8) / 128f
+        val v0 = (code / 16 * 8) / 128f
+        val u1 = u0 + (f - 1f) / 128f
+        val v1 = v0 + 7.99f / 128f
+        // corners in font pixels: top left, bottom left, bottom right, top right (the font's own strip order, as a quad)
+        val px = floatArrayOf(x + k, x - k, x + f - 1f - k, x + f - 1f + k)
+        val py = floatArrayOf(y, y + 7.99f, y + 7.99f, y)
+        val us = floatArrayOf(u0, u0, u1, u1)
+        val vs = floatArrayOf(v0, v1, v1, v0)
+        for (n in 0 until 4) {
+            val mx = px[n].toDouble(); val my = py[n].toDouble()
+            glyphX[n] = t.x(mx, my, 0.0).toFloat()
+            glyphY[n] = t.y(mx, my, 0.0).toFloat()
+            glyphZ[n] = t.z(mx, my, 0.0).toFloat()
+            glyphU[n] = sprite.uMin + (sprite.uMax - sprite.uMin) * us[n] * sprite.uScale
+            glyphV[n] = sprite.vMin + (sprite.vMax - sprite.vMin) * vs[n] * sprite.vScale
+        }
+        // the mesh treats (1 - 0) x (2 - 0) as the outside; turn the quad round when it would face into the board
+        val ax = glyphX[1] - glyphX[0]; val ay = glyphY[1] - glyphY[0]; val az = glyphZ[1] - glyphZ[0]
+        val bx = glyphX[2] - glyphX[0]; val by = glyphY[2] - glyphY[0]; val bz = glyphZ[2] - glyphZ[0]
+        val nx = ay * bz - az * by; val ny = az * bx - ax * bz; val nz = ax * by - ay * bx
+        if (nx * fx + ny * fy + nz * fz < 0) {
+            swap(glyphX); swap(glyphY); swap(glyphZ); swap(glyphU); swap(glyphV)
+        }
+        val r = ((argb shr 16 and 255) * shade).toInt(); val g = ((argb shr 8 and 255) * shade).toInt(); val b = ((argb and 255) * shade).toInt()
+        out.add(glyphX, glyphY, glyphZ, glyphU, glyphV, (b shl 16) or (g shl 8) or r, index)
+    }
+
+    /** 0 1 2 3 -> 0 3 2 1: the same quad, wound the other way. */
+    private fun swap(a: FloatArray) {
+        val one = a[1]
+        a[1] = a[3]
+        a[3] = one
+    }
+
+    /** Minecraft's sixteen text colours. */
+    private fun formattingColor(code: Int): Int {
+        val dark = (code shr 3 and 1) * 85
+        var r = (code shr 2 and 1) * 170 + dark
+        val g = (code shr 1 and 1) * 170 + dark
+        val b = (code and 1) * 170 + dark
+        if (code == 6) r += 85
+        return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
     }
 
     private fun sprite(atlas: TextureAtlas, name: String): PaddedSprite? = atlas.getSprite("minecraft:$name") as? PaddedSprite
@@ -269,6 +426,7 @@ object BakedBlockEntities {
     private fun same(world: WorldView, pos: BlockPos, block: Block): Boolean = world.getBlockState(pos).block === block
 
     private fun index(direction: Direction): Int = (direction.id - 2).coerceIn(0, 3)
+    private fun facingIndex(direction: Direction): Int = index(direction)
 
     // ---- geometry ----
 

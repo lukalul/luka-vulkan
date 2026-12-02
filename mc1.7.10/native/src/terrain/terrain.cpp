@@ -1,3 +1,4 @@
+#include "core/flags.h"
 #include "terrain/terrain.h"
 
 #include "core/error.h"
@@ -494,11 +495,56 @@ namespace at::terrain {
         return nullptr;
     }
 
+    /*
+     * luka (2026-12-02): the raster occlusion pass costs the render thread a few hundred microseconds a frame (rig and an
+     * offline bench at distance 16: ~0.6-1 ms, most of it the nearest sections' many small boxes). That only pays when the
+     * GPU is what limits the frame (fewer sections drawn, and the CPU would be waiting anyway); at luka's usual thousands
+     * of frames a second it is a loss. So by default it is measured: every 20 s, 240 frames with it and 240 without, and
+     * the faster one is kept (with it only if at least 3 % faster). Frames over 100 ms (loading, pauses) are not counted.
+     */
+    void Terrain::rasterTune() {
+        auto now = std::chrono::steady_clock::now();
+        double dt = std::chrono::duration<double, std::micro>(now - tuneLast).count();
+        tuneLast = now;
+        if (dt <= 0.0 || dt > 100000.0) return;
+        if (tunePhase == 2) {
+            if (now >= tuneHoldUntil) {
+                tunePhase = 0;
+                tuneSum = 0.0;
+                tuneFrames = 0;
+            } else {
+                rasterTuned = tuneUseRaster;
+                return;
+            }
+        }
+        // the frame just measured ran with the setting of the phase
+        tuneSum += dt;
+        if (++tuneFrames < 240) {
+            rasterTuned = tunePhase == 0;
+            return;
+        }
+        double average = tuneSum / tuneFrames;
+        tuneSum = 0.0;
+        tuneFrames = 0;
+        if (tunePhase == 0) {
+            tuneWith = average;
+            tunePhase = 1;
+            rasterTuned = false;
+        } else {
+            tuneUseRaster = tuneWith < average * 0.97;
+            tunePhase = 2;
+            tuneHoldUntil = now + std::chrono::seconds(20);
+            rasterTuned = tuneUseRaster;
+            log::info("Raster occlusion culling %s (%.0f us a frame with it, %.0f without)", tuneUseRaster ? "on" : "off", tuneWith, average);
+        }
+    }
+
     void Terrain::setup(const SetupParameters &parameters) {
         cameraX = parameters.x;
         cameraY = parameters.y;
         cameraZ = parameters.z;
         if (size == 0) return;
+        rasterTune();
         prof::Lap lap;
         lap.part(prof::PART + prof::SETUP_RECENTER);
         recenter(cameraX, cameraZ);
@@ -547,6 +593,11 @@ namespace at::terrain {
         float clip[16];
         std::memcpy(clip, renderer.state.projection.top(), 64);
         mat4::multiply(clip, renderer.state.modelView.top());
+        // a live flag change (core/flags.h) may change what is visible: build the list again
+        if (unsigned g = flags::generation.load(std::memory_order_relaxed); g != seenFlags) {
+            seenFlags = g;
+            listDirty = true;
+        }
         bool same = !listDirty && list == activeList && std::memcmp(clip, lastClip, sizeof(clip)) == 0 &&
                     parameters.x == lastParameters.x && parameters.y == lastParameters.y &&
                     parameters.z == lastParameters.z && parameters.eyeHeight == lastParameters.eyeHeight &&
@@ -581,6 +632,29 @@ namespace at::terrain {
         }
         const bool cull = parameters.frustumCull;
         Section *base = sections.data();
+        /*
+         * luka (2026-12-02): Celeritas-style raster occlusion (raster.h). The list comes in search order (near first), so
+         * the nearer sections' solid blocks are drawn into the buffer before the further ones are tested. Not for short
+         * lists (nothing to win), and paused for a while when it has stopped finding anything (as Celeritas' budget).
+         */
+        // ASTATINE_RASTER_CULL: "on" always, "off" never, otherwise (default) tuned by frame time (rasterTune)
+        // live (core/flags.h): 1 on (default), 0 off, 2 tuned by frame time (rasterTune)
+        const int rasterSwitch = flags::get(flags::RASTER_CULL);
+        bool rasterOn = (rasterSwitch == 1 || (rasterSwitch == 2 && rasterTuned)) && cull && list->size() >= 150;
+        if (rasterOn && rasterPause > 0) {
+            rasterPause--;
+            rasterOn = false;
+        }
+        u32 rasterTested = 0, rasterCulled = 0, rasterSeen = 0;
+        float rasterLimit = 0.0f;
+        // a hard limit on the pass's time per frame (rig 2026-12-02: unlimited it took ~4 ms at distance 16); past it the
+        // rest of the list is drawn untested. ASTATINE_RASTER_BUDGET_US, default 200.
+        const u64 rasterBudget = static_cast<u64>(std::max(10, flags::get(flags::RASTER_BUDGET_US))) * 1000ull;
+        const auto rasterStart = std::chrono::steady_clock::now();
+        if (rasterOn) {
+            raster.begin(clip, renderer.state.projection.top(), static_cast<float>(viewDistance * 16));
+            rasterLimit = raster.testDistance * raster.testDistance;
+        }
         prof::count(prof::PART + prof::N_LIST, list->size());
 #ifdef AT_TERRAIN_SSE
         const __m128 planeX0 = _mm_loadu_ps(planeX), planeX1 = _mm_loadu_ps(planeX + 4);
@@ -620,6 +694,30 @@ namespace at::terrain {
                 if (outside) continue;
 #endif
             }
+            if (rasterOn && (++rasterSeen & 31) == 0 &&
+                static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - rasterStart).count()) > rasterBudget) {
+                rasterOn = false;
+            }
+            if (rasterOn) {
+                auto rx = static_cast<float>(entry.x * 16 - cameraX);
+                auto ry = static_cast<float>(entry.y * 16 - cameraY);
+                auto rz = static_cast<float>(entry.z * 16 - cameraZ);
+                float d2 = (rx + 8.0f) * (rx + 8.0f) + (ry + 8.0f) * (ry + 8.0f) + (rz + 8.0f) * (rz + 8.0f);
+                if (d2 < rasterLimit) {
+                    // the camera's own section and its neighbours are never tested
+                    if (d2 > 28.0f * 28.0f) {
+                        rasterTested++;
+                        if (raster.hidden(rx, ry, rz, rx + 16.0f, ry + 16.0f, rz + 16.0f)) {
+                            rasterCulled++;
+                            continue;
+                        }
+                    }
+                    // like Celeritas: near sections draw every box, further ones only their big ones
+                    const std::vector<u32> &boxes = base[slot].occluders;
+                    int minVolume = d2 < 48.0f * 48.0f ? 0 : d2 < 128.0f * 128.0f ? 64 : 512;
+                    if (!boxes.empty()) raster.occlude(rx, ry, rz, boxes, minVolume);
+                }
+            }
             entry.drawnFrame = frame;
             Section *section = base + slot;
             visibleSlots.push_back(slot);
@@ -631,6 +729,13 @@ namespace at::terrain {
             }
         }
         prof::count(prof::PART + prof::N_VISIBLE, visibleSlots.size());
+        if (rasterTested >= 16) {
+            rasterYield = rasterYield * 0.75f + 0.25f * static_cast<float>(rasterCulled) / static_cast<float>(rasterTested);
+            if (rasterYield < 0.03f) {
+                rasterPause = 600;
+                rasterYield = 0.1f;
+            }
+        }
     }
 
     u32 Terrain::schedule(i32 *out, u32 max) {
@@ -985,6 +1090,7 @@ namespace at::terrain {
         section->visibility = result.visibility;
         if (!section->opaque) section->opaque = std::make_unique<OpaqueMask>();
         *section->opaque = result.opaque;
+        section->occluders = std::move(result.occluders);
         section->dirty = section->version != section->builtVersion;
         refresh(*section);
     }
@@ -1226,10 +1332,7 @@ namespace at::terrain {
         }();
         // luka: the solid layers are drawn nearest section first. ASTATINE_ORDER=buffer goes back to vertex buffer
         // order, to measure what the hidden pixels cost.
-        static const bool nearFirst = [] {
-            const char *value = std::getenv("ASTATINE_ORDER");
-            return !value || std::strcmp(value, "buffer") != 0;
-        }();
+        const bool nearFirst = flags::get(flags::NEAR_FIRST) != 0; // live (core/flags.h)
         auto addBuckets = [&](std::size_t slot, i32 x, i32 y, i32 z, u32 buffer, u32 firstVertex, const u32 *quads) {
             SectionDraw &entry = table[slot];
             entry.offset[0] = static_cast<float>(x * 16 - originX);

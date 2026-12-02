@@ -43,9 +43,6 @@ public abstract class ModelPartMixin implements MeshHolder {
 		this.compiled = true;
 	}
 
-	@Unique
-	private static final boolean astatine$FAST = !"off".equalsIgnoreCase(System.getenv("ASTATINE_FAST_PARTS"));
-
 	@org.spongepowered.asm.mixin.Shadow public float x, y, z, rotationX, rotationY, rotationZ, translateX, translateY, translateZ;
 	@org.spongepowered.asm.mixin.Shadow public boolean visible, invisible;
 	@org.spongepowered.asm.mixin.Shadow public java.util.List<ModelPart> children;
@@ -53,7 +50,7 @@ public abstract class ModelPartMixin implements MeshHolder {
 	/** luka: the rotated case of render(), which is nearly every limb of every player, with one matrix step instead of four. */
 	@org.spongepowered.asm.mixin.injection.Inject(method = "render", at = @At("HEAD"), cancellable = true)
 	private void astatine$renderFast(float scale, org.spongepowered.asm.mixin.injection.callback.CallbackInfo callback) {
-		if (!astatine$FAST || this.invisible || !this.visible || !this.compiled) return;
+		if (!yt.ren.astatine.compat.RigFlags.FAST_PARTS || this.invisible || !this.visible || !this.compiled) return;
 		if (this.rotationX == 0.0F && this.rotationY == 0.0F && this.rotationZ == 0.0F) return;
 		boolean moved = this.translateX != 0.0F || this.translateY != 0.0F || this.translateZ != 0.0F;
 		if (moved) net.minecraft.client.render.platform.GlStateManager.translatef(this.translateX, this.translateY, this.translateZ);

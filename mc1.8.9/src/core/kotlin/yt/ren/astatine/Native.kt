@@ -305,6 +305,24 @@ object Native {
     @JvmStatic
     external fun terrainSnapshotCopyClones(snapshot: Long)
 
+    /** luka (2026-12-02): live A/B switches (native core/flags.h); false for an unknown name. */
+    @JvmStatic
+    external fun setFlag(name: String, value: Int): Boolean
+
+    @JvmStatic
+    external fun describeFlags(): String
+
+    /** luka (2026-12-02): mesh viewer dump (Terrain::requestMeshDump); status 0 none, 1 running, 2 done, 3 partial, 4 failed. */
+    @JvmStatic
+    external fun terrainMeshDump(path: String, radius: Int)
+
+    @JvmStatic
+    external fun terrainMeshDumpStatus(): Int
+
+    /** luka (2026-12-02): quads outside the model table for this build (sign text), 22 floats each; see terrain_natives. */
+    @JvmStatic
+    external fun terrainSnapshotExtras(snapshot: Long, data: FloatArray, count: Int)
+
     @JvmStatic
     external fun terrainBuild(snapshot: Long)
 

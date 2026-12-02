@@ -1,0 +1,82 @@
+#include "core/flags.h"
+
+#include <algorithm>
+#include <cctype>
+#include <cstdlib>
+#include <cstring>
+
+namespace at::flags {
+    namespace {
+        const char *const NAMES[COUNT] = {"RASTER_CULL", "RASTER_BUDGET_US", "SPLIT", "DIRECT", "NEAR_FIRST", "PRESENT_EVERY"};
+
+        int initial(Id id) {
+            auto env = [](const char *name) -> const char * { return std::getenv(name); };
+            switch (id) {
+                case RASTER_CULL: {
+                    const char *v = env("ASTATINE_RASTER_CULL");
+                    if (!v) return 1;
+                    if (std::strcmp(v, "off") == 0 || std::strcmp(v, "0") == 0) return 0;
+                    if (std::strcmp(v, "auto") == 0 || std::strcmp(v, "2") == 0) return 2;
+                    return 1;
+                }
+                case RASTER_BUDGET_US: {
+                    const char *v = env("ASTATINE_RASTER_BUDGET_US");
+                    return v && *v ? std::max(10, std::atoi(v)) : 1500;
+                }
+                case SPLIT: {
+                    const char *v = env("ASTATINE_SPLIT");
+                    return v && std::strcmp(v, "0") == 0 ? 0 : 1;
+                }
+                case DIRECT: {
+                    const char *v = env("ASTATINE_DIRECT");
+                    return v && std::strcmp(v, "0") == 0 ? 0 : 1;
+                }
+                case NEAR_FIRST: {
+                    const char *v = env("ASTATINE_ORDER");
+                    return v && std::strcmp(v, "buffer") == 0 ? 0 : 1;
+                }
+                case PRESENT_EVERY: {
+                    const char *v = env("ASTATINE_PRESENT_EVERY");
+                    return v ? std::max(std::atoi(v), 1) : 1;
+                }
+                default: return 0;
+            }
+        }
+
+        struct Init {
+            Init() {
+                for (int i = 0; i < COUNT; i++) values[i].store(initial(static_cast<Id>(i)), std::memory_order_relaxed);
+            }
+        };
+    } // namespace
+
+    std::atomic<int> values[COUNT];
+    std::atomic<unsigned> generation{0};
+    static Init init;
+
+    bool set(const std::string &name, int value) {
+        std::string key;
+        for (char c: name) key += static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        if (key.rfind("ASTATINE_", 0) == 0) key = key.substr(9);
+        if (key == "ORDER") key = "NEAR_FIRST";
+        for (int i = 0; i < COUNT; i++) {
+            if (key == NAMES[i]) {
+                values[i].store(value, std::memory_order_relaxed);
+                generation.fetch_add(1, std::memory_order_relaxed);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    std::string describe() {
+        std::string out;
+        for (int i = 0; i < COUNT; i++) {
+            if (!out.empty()) out += ' ';
+            out += NAMES[i];
+            out += '=';
+            out += std::to_string(values[i].load(std::memory_order_relaxed));
+        }
+        return out;
+    }
+} // namespace at::flags

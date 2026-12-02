@@ -144,6 +144,13 @@ object SectionCapture {
                                             select(tesselator, TerrainRenderer.LAYER_CUTOUT, minX, minY, minZ)
                                             SkullBake.emit(tesselator, entity as SkullBlockEntity, region.getBlockMetadata(bx, by, bz),
                                                 bx, by, bz, region.getLightColor(bx, by, bz, 0))
+                                        } else if (SignBake.bakes(entity)) {
+                                            // luka (2026-12-02): board and words in the section's mesh when the text allows it
+                                            select(tesselator, TerrainRenderer.LAYER_CUTOUT, minX, minY, minZ)
+                                            if (!SignBake.emit(tesselator, entity as net.minecraft.block.entity.SignBlockEntity, block,
+                                                    region.getBlockMetadata(bx, by, bz), bx, by, bz, region.getLightColor(bx, by, bz, 0))) {
+                                                entities += entity
+                                            }
                                         } else if (entity != null && BlockEntityRenderDispatcher.INSTANCE.hasRenderer(entity)) entities += entity
                                     }
                                 }

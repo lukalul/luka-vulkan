@@ -1,4 +1,5 @@
 #include "terrain/mesher.h"
+#include "terrain/raster.h"
 
 #include "terrain/snapshot.h"
 
@@ -207,6 +208,15 @@ namespace at::terrain {
                     light = noLight;
                 }
                 std::vector<Vertex> &out = scratch.buckets[layer][layer == TRANSLUCENT ? UNASSIGNED : bucket];
+                if (dump) {
+                    DumpQuad &quad = dump->emplace_back();
+                    std::memcpy(quad.position, position, sizeof(quad.position));
+                    quad.color = color[0];
+                    quad.layer = static_cast<u8>(layer);
+                    quad.bucket = bucket;
+                    quad.width = 1;
+                    quad.height = 1;
+                }
                 float centerU = (uv[0][0] + uv[1][0] + uv[2][0] + uv[3][0]) * 0.25f;
                 float centerV = (uv[0][1] + uv[1][1] + uv[2][1] + uv[3][1]) * 0.25f;
                 Vertex extra{};
@@ -431,10 +441,20 @@ namespace at::terrain {
                 u32 repeatV = static_cast<u32>(face.uAlongA ? height : width);
                 u32 fieldA = merged ? (repeatU | (face.exponent & 3u) << 4) : 0u;
                 u32 fieldB = merged ? (repeatV | ((face.exponent >> 2) & 3u) << 4) : 0u;
+                DumpQuad *dumped = nullptr;
+                if (dump) {
+                    dumped = &dump->emplace_back();
+                    dumped->color = face.color;
+                    dumped->layer = 0;
+                    dumped->bucket = face.bucket;
+                    dumped->width = static_cast<u8>(width);
+                    dumped->height = static_cast<u8>(height);
+                }
                 for (int i = 0; i < 4; i++) {
                     float position[3] = {face.position[i][0], face.position[i][1], face.position[i][2]};
                     position[ax] = static_cast<float>(face.a + ((face.corners >> i) & 1 ? width : 0));
                     position[bx] = static_cast<float>(face.b + ((face.corners >> (4 + i)) & 1 ? height : 0));
+                    if (dumped) std::memcpy(dumped->position[i], position, sizeof(position));
                     // quantizeLight((4 n + 2) >> 2) gives back n exactly
                     out.push_back(packVertex(position[0], position[1], position[2], face.uv[i][0], face.uv[i][1], centerU,
                                              centerV, face.color, fieldA * 4u, fieldB * 4u));
@@ -1008,11 +1028,40 @@ namespace at::terrain {
                         }
                     }
                 }
+                renderExtras();
                 if (greedy) flushGreedy();
                 result.visibility = resolveVisibility(result.opaque, opaqueCount);
             }
 
             bool empty = true;
+            std::vector<DumpQuad> *dump = nullptr; // luka (2026-12-02): mesh viewer capture, see MeshResult::dump
+
+            /** luka (2026-12-02): sign text baked into the chunk, in the cutout pass with the light of its sign. */
+            void renderExtras() {
+                for (const Snapshot::ExtraQuad &extra: snapshot.extras) {
+                    if (extra.index >= 4096) continue;
+                    int x = static_cast<int>(extra.index & 15), y = static_cast<int>(extra.index >> 8),
+                        z = static_cast<int>((extra.index >> 4) & 15);
+                    u16 raw = state(x, y, z);
+                    currentState = raw;
+                    currentFluid = false;
+                    currentLight = tables.blocks[raw].light;
+                    blockCenter[0] = static_cast<float>(x) + 0.5f;
+                    blockCenter[1] = static_cast<float>(y) + 0.5f;
+                    blockCenter[2] = static_cast<float>(z) + 0.5f;
+                    u32 light = blockLightColor(x, y, z);
+                    const u32 colors[4] = {extra.color, extra.color, extra.color, extra.color};
+                    const u32 lights[4] = {light, light, light, light};
+                    float position[4][3];
+                    for (int v = 0; v < 4; v++) {
+                        position[v][0] = static_cast<float>(x) + extra.position[v][0];
+                        position[v][1] = static_cast<float>(y) + extra.position[v][1];
+                        position[v][2] = static_cast<float>(z) + extra.position[v][2];
+                    }
+                    emit(2, position, colors, extra.uv, lights, bucketOf(position));
+                    empty = false;
+                }
+            }
 
         private:
             const Tables &tables;
@@ -1069,7 +1118,7 @@ namespace at::terrain {
     }
 
     std::unique_ptr<MeshResult> mesh(const Tables &tables, const Snapshot &snapshot, float cameraX, float cameraY,
-                                     float cameraZ) {
+                                     float cameraZ, bool dump) {
         thread_local std::unique_ptr<Scratch> scratchStorage;
         if (!scratchStorage) scratchStorage = std::make_unique<Scratch>();
         Scratch &scratch = *scratchStorage;
@@ -1087,8 +1136,13 @@ namespace at::terrain {
         result->z = snapshot.sectionZ;
         result->version = snapshot.version;
         Builder builder(tables, snapshot, scratch);
+        if (dump) {
+            result->dump = std::make_shared<std::vector<DumpQuad> >();
+            builder.dump = result->dump.get();
+        }
         builder.build(*result);
         result->empty = builder.empty;
+        result->occluders = findOccluders(result->opaque);
 
         for (u32 layer = 0; layer < LAYERS; layer++) {
             auto &[vertices, bucketQuads, centroids, sortMode, planes, staged, count, indices, indexCount] =

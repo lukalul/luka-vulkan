@@ -19,6 +19,7 @@ public abstract class TextureAtlasMixin {
 	@Inject(method = "loadAndStitch", at = @At("HEAD"))
 	private void astatine$connectedTextures(ResourceManager manager, CallbackInfo callback) {
 		ItemMeshes.clear();
+		yt.ren.astatine.render.geometry.BlockMeshes.clear();
 		yt.ren.astatine.Native.INSTANCE.setAnisotropy(Integer.getInteger("luka.anisotropy", 1));
 		Ctm.registerSprites((TextureAtlas) (Object) this, manager);
 		yt.ren.astatine.terrain.BakedBlockEntities.registerSprites((TextureAtlas) (Object) this);

@@ -387,6 +387,30 @@ object TerrainRenderer {
     @JvmStatic
     fun blockEntities(x: Int, y: Int, z: Int): List<BlockEntity>? = blockEntities[key(x, y, z)]
 
+    /** luka (2026-12-03): how many sections have block entities to draw (see [collectBlockEntitySections]). */
+    @JvmStatic
+    fun blockEntitySectionCount(): Int = blockEntities.size
+
+    /**
+     * luka (2026-12-03, owner's profile 213248: at distance 20 the per-frame pass looked every visible section up in this
+     * map, 5.6 % of the game thread, for 15 block entities): the sections that have block entities, as x, y, z into
+     * [coords] and their lists into [lists]; returns how many (at most lists.size).
+     */
+    @JvmStatic
+    fun collectBlockEntitySections(coords: IntArray, lists: Array<List<BlockEntity>?>): Int {
+        var n = 0
+        blockEntities.forEachEntry { key, list ->
+            if (n < lists.size) {
+                coords[n * 3] = ((key shr 26).toInt() shl 10) shr 10
+                coords[n * 3 + 1] = (key and 15).toInt()
+                coords[n * 3 + 2] = (((key shr 4) and 0x3FFFFF).toInt() shl 10) shr 10
+                lists[n] = list
+                n++
+            }
+        }
+        return n
+    }
+
     @JvmStatic
     fun debug(): String = Native.terrainDebug()
 }

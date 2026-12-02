@@ -1435,14 +1435,29 @@ public final class GLCompat {
 
 	private static int positionTexLayout = -1;
 
-	/** Draws vertices of position xyz and uv (20 bytes) as quads with the current colour; text uses this. */
-	public static void drawPositionTex(ByteBuffer vertices, int count) {
+	/** The layout of position xyz + uv vertices (20 bytes), registered once. */
+	public static int positionTexLayout() {
 		if (positionTexLayout < 0) {
 			ByteBuffer scratch = ByteBuffer.allocateDirect(2 * 20).order(ByteOrder.nativeOrder());
 			scratch.putInt(0).putInt(0).putInt(3).putInt(0).putInt(0);
 			scratch.putInt(2).putInt(0).putInt(2).putInt(0).putInt(12);
 			positionTexLayout = Native.registerLayout(MemoryUtil.memAddress0(scratch), 2, 20);
 		}
+		return positionTexLayout;
+	}
+
+	/** luka (2026-12-02): a kept mesh (TextMeshes), through the shader pack's world pass when one draws the world. */
+	public static void drawKeptMesh(long mesh, int mode) {
+		if (Shaderpacks.isWorldActive()) {
+			WorldDraws.drawMesh(mesh, mode);
+		} else {
+			Native.drawMesh(mesh, mode);
+		}
+	}
+
+	/** Draws vertices of position xyz and uv (20 bytes) as quads with the current colour; text uses this. */
+	public static void drawPositionTex(ByteBuffer vertices, int count) {
+		positionTexLayout();
 		long source = MemoryUtil.memAddress0(vertices);
 		if (!captureDraw(positionTexLayout, 7, source, count)) {
 			if (Shaderpacks.isWorldActive()) {

@@ -1,3 +1,4 @@
+#include "core/flags.h"
 #include "render/renderer.h"
 
 #include "core/error.h"
@@ -153,6 +154,9 @@ namespace at {
                                                   *surfacePass, *presenter);
         target = surface.get();
         requested = target;
+        if (const char *split = std::getenv("ASTATINE_SPLIT")) splitAllowed = std::strcmp(split, "0") != 0;
+        surface->beforeAcquire = [](void *owner) { static_cast<Renderer *>(owner)->splitSubmit(); };
+        surface->beforeAcquireOwner = this;
         const char *directChoice = std::getenv("ASTATINE_DIRECT");
         directAllowed = !directChoice || std::strcmp(directChoice, "0") != 0;
         if (const char *keep = std::getenv("ASTATINE_DIRECT_KEEP_MS")) {
@@ -281,7 +285,7 @@ namespace at {
             directHold--;
             next = nullptr;
         }
-        if (!directAllowed || externalPass || directBlocked.load(std::memory_order_relaxed) ||
+        if (!flags::get(flags::DIRECT) || externalPass || directBlocked.load(std::memory_order_relaxed) ||
             replayRendering.load(std::memory_order_relaxed)) next = nullptr;
         if (next && (next->width() != surface->width() || next->height() != surface->height())) next = nullptr;
         // A picture that is still bound as a texture can be sampled without being bound again
@@ -1028,6 +1032,73 @@ namespace at {
         }
     }
 
+    /*
+     * luka (2026-12-02, owner: "buffer swapping is 100% a bottleneck"). A frame used to go to the GPU in one submission
+     * that waits for the window image (at colour output), so none of its drawing could start until the screen gave an
+     * image back: at thousands of frames a second the GPU sat idle about 190 us a frame while busy 71. Now, just before
+     * the window image is first asked for, everything recorded so far is sent on its own, with no wait; the rest of the
+     * frame (the copy into the window, or the drawing into it) goes in the frame's second pair of command buffers and is
+     * the part that waits for the image. The frame's fence still comes with the last submission, which covers both
+     * (a fence signal waits for every earlier submission on the queue). Only once a frame, never with a shader pack's
+     * pass open. ASTATINE_SPLIT=0 is the old single submission.
+     */
+    void Renderer::splitSubmit() {
+        if (!flags::get(flags::SPLIT) || !recording || frame->split || externalPass || passActive || !frame->tailMain) return;
+        if (batchCount || !packets.empty()) return; // draws still waiting belong to a pass: keep the frame whole
+        prof::Scope timed(prof::SUBMIT);
+        finishSetup();
+        SubmitSync sync;
+        if (frame->transferRecording) {
+            check(vkEndCommandBuffer(frame->transfer), "vkEndCommandBuffer");
+            VkSubmitInfo transferInfo{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+            transferInfo.commandBufferCount = 1;
+            transferInfo.pCommandBuffers = &frame->transfer;
+            transferInfo.signalSemaphoreCount = 1;
+            transferInfo.pSignalSemaphores = &frame->transferDone;
+            check(vkQueueSubmit(contextValue->device->transferQueue, 1, &transferInfo, VK_NULL_HANDLE), "vkQueueSubmit");
+            frame->transferRecording = false;
+            frame->transferSubmitted = true;
+            sync.wait(frame->transferDone, VK_PIPELINE_STAGE_VERTEX_INPUT_BIT);
+        }
+        check(vkEndCommandBuffer(setup), "vkEndCommandBuffer");
+        check(vkEndCommandBuffer(main), "vkEndCommandBuffer");
+        VkCommandBuffer buffers[2] = {setup, main};
+        VkSubmitInfo info{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+        info.commandBufferCount = 2;
+        info.pCommandBuffers = buffers;
+        info.waitSemaphoreCount = sync.waitCount;
+        info.pWaitSemaphores = sync.waits;
+        info.pWaitDstStageMask = sync.waitStages;
+        check(vkQueueSubmit(contextValue->device->queue, 1, &info, VK_NULL_HANDLE), "vkQueueSubmit");
+        submissions++;
+        frame->split = true;
+        setup = frame->tailSetup;
+        main = frame->tailMain;
+        VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        check(vkBeginCommandBuffer(setup, &begin), "vkBeginCommandBuffer");
+        check(vkBeginCommandBuffer(main, &begin), "vkBeginCommandBuffer");
+        // a new command buffer has nothing bound: start its state as beginRecording does
+        fixedSetsBound = true;
+        boundPipeline = VK_NULL_HANDLE;
+        recordIndex = -1;
+        boundSets[0] = boundSets[1] = 0;
+        boundVertexBuffers[0] = boundVertexBuffers[1] = VK_NULL_HANDLE;
+        boundIndexBuffer = VK_NULL_HANDLE;
+        boundIndexOffset = ~0ull;
+        batchCount = 0;
+        batchSource = nullptr;
+        state.dirty = RenderState::ALL;
+        Context &context = *contextValue;
+        vkCmdBindDescriptorSets(main, VK_PIPELINE_BIND_POINT_GRAPHICS, context.pipelines->layout, 0, 1, &frameSet, 0,
+                                nullptr);
+        if (context.textures->bindless()) {
+            VkDescriptorSet set = static_cast<BindlessTextureTable *>(context.textures.get())->set;
+            vkCmdBindDescriptorSets(main, VK_PIPELINE_BIND_POINT_GRAPHICS, context.pipelines->layout, 1, 1, &set, 0,
+                                    nullptr);
+        }
+    }
+
     void Renderer::ensureRecording() {
         if (!recording) beginRecording();
     }
@@ -1039,7 +1110,7 @@ namespace at {
 
     VkCommandBuffer Renderer::transferCommands() {
         ensureRecording();
-        if (!frame->transfer) {
+        if (!frame->transfer || frame->transferSubmitted) { // already sent with the first half of a split frame
             markSetupTransfers();
             return setup;
         }
@@ -1064,6 +1135,8 @@ namespace at {
                     waitFence(*contextValue->device, frames[(frameIndex + ahead) % FRAMES]->fence, "an earlier frame");
         }
         frame->reset();
+        frame->split = false;
+        frame->transferSubmitted = false;
         stream->begin(frameIndex);
         records->begin(frameIndex);
         sections->begin(frameIndex);

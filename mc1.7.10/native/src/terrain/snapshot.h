@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <algorithm>
 #include <memory>
+#include <vector>
 
 namespace at::terrain {
     struct SectionClone {
@@ -50,7 +51,20 @@ namespace at::terrain {
         u16 ctm[4096][6]; // luka: connected texture tile per face, 0 keeps the normal texture
         std::shared_ptr<const SectionClone> clones[SECTIONS];
 
+        /*
+         * luka (2026-12-02): quads of this build that are not in the model table, in section coordinates of their block
+         * (sign text baked into the chunk). Set by the build thread after copyClones, which empties it.
+         */
+        struct ExtraQuad {
+            float position[4][3];
+            float uv[4][2];
+            u32 color; // 0xAABBGGRR, as the model table's colours
+            u32 index; // the block: y << 8 | z << 4 | x
+        };
+        std::vector<ExtraQuad> extras;
+
         void copyClones() {
+            extras.clear();
             for (u32 slot = 0; slot < SECTIONS; slot++) {
                 const std::shared_ptr<const SectionClone> &clone = clones[slot];
                 if (!clone) continue;

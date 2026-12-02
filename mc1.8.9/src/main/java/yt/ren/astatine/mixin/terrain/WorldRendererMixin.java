@@ -70,6 +70,65 @@ public abstract class WorldRendererMixin {
 	@Unique
 	private WorldChunk[] astatine$columns;
 
+	/*
+	 * luka (2026-12-03, owner's profile 213248, distance 20, 2,300 FPS): the entity and block entity passes walked every
+	 * visible section (2,000-3,000) every frame, opening each one's entity list (AbstractCollection.isEmpty 13.7 % of the
+	 * game thread, cold memory per section) and looking each up in the block entity map (5.6 %), for 11 entities and 15
+	 * block entities. When the world has fewer of them than there are visible sections, the passes walk those instead and
+	 * keep the ones whose section is visible: a grid of the visible sections, stamped per frame. Same draws, same culling.
+	 */
+	@Unique private int[] astatine$marks;
+	@Unique private int astatine$markStamp;
+	@Unique private int astatine$markSpan, astatine$markX, astatine$markZ;
+	@Unique private int[] astatine$beCoords; // made on first use: field initialisers did not run on this class (rig, 2026-12-03)
+	@Unique private List<BlockEntity>[] astatine$beLists;
+
+	/** Marks the visible sections in a grid around the camera; afterwards astatine$visible answers per section. */
+	@Unique
+	private void astatine$markVisible(int count, long address, int originX, int originZ, int span) {
+		int size = span * span * 16;
+		if (this.astatine$marks == null || this.astatine$marks.length < size) this.astatine$marks = new int[size];
+		if (++this.astatine$markStamp == 0) {
+			Arrays.fill(this.astatine$marks, 0);
+			this.astatine$markStamp = 1;
+		}
+		this.astatine$markSpan = span;
+		this.astatine$markX = originX;
+		this.astatine$markZ = originZ;
+		int[] marks = this.astatine$marks;
+		int stamp = this.astatine$markStamp;
+		for (int i = 0; i < count; i++) {
+			long at = address + i * 12L;
+			int x = Memory.INSTANCE.getInt(at) - originX, y = Memory.INSTANCE.getInt(at + 4), z = Memory.INSTANCE.getInt(at + 8) - originZ;
+			if (x < 0 || z < 0 || x >= span || z >= span || y < 0 || y > 15) continue;
+			marks[(z * span + x) * 16 + y] = stamp;
+		}
+	}
+
+	@Unique
+	private boolean astatine$visible(int sectionX, int sectionY, int sectionZ) {
+		int span = this.astatine$markSpan;
+		int x = sectionX - this.astatine$markX, z = sectionZ - this.astatine$markZ;
+		if (x < 0 || z < 0 || x >= span || z >= span || sectionY < 0 || sectionY > 15) return false;
+		return this.astatine$marks[(z * span + x) * 16 + sectionY] == this.astatine$markStamp;
+	}
+
+	@Unique
+	private void astatine$renderOne(Entity entity, Culler culler, double d, double e, double f, Entity view, boolean sleeping, float tickDelta) {
+		boolean visible = this.entityRenderDispatcher.shouldRender(entity, culler, d, e, f) || entity.rider == this.minecraft.player;
+		if (visible) {
+			if (entity == view && this.minecraft.options.perspective == 0 && !sleeping
+				|| entity.y >= 0.0 && entity.y < 256.0 && !this.world.isChunkLoaded(new BlockPos(entity))) {
+				return;
+			}
+			this.renderedEntityCount++;
+			this.entityRenderDispatcher.render(entity, tickDelta);
+		}
+		if (!visible && entity instanceof WitherSkullEntity) {
+			this.minecraft.getEntityRenderDispatcher().renderNameTag(entity, tickDelta);
+		}
+	}
+
 	/**
 	 * @author Ren
 	 * @reason Astatine terrain
@@ -218,6 +277,17 @@ public abstract class WorldRendererMixin {
 		WorldChunk[] columns = this.astatine$columns;
 		int originX = ((int) Math.floor(d) >> 4) - radius;
 		int originZ = ((int) Math.floor(f) >> 4) - radius;
+		// few entities: walk them, keep those in a visible section (2026-12-03, see astatine$marks)
+		List<Entity> all = this.world.entities;
+		if (all.size() * 2 < count) {
+			this.astatine$markVisible(count, address, originX, originZ, span);
+			for (int i = 0, n = all.size(); i < n && i < all.size(); i++) {
+				Entity entity = all.get(i);
+				if (!entity.inChunk || !this.astatine$visible(entity.chunkX, entity.chunkY, entity.chunkZ)) continue;
+				this.astatine$renderOne(entity, culler, d, e, f, view, sleeping, tickDelta);
+			}
+			return;
+		}
 		for (int i = 0; i < count; i++) {
 			long at = address + i * 12L;
 			int sectionX = Memory.INSTANCE.getInt(at);
@@ -267,6 +337,36 @@ public abstract class WorldRendererMixin {
 		long address = TerrainRenderer.visibleAddress();
 		net.minecraft.client.render.FrustumCuller frustum = culler != null && culler.getClass() == net.minecraft.client.render.FrustumCuller.class
 			? (net.minecraft.client.render.FrustumCuller) culler : null;
+		// few sections with block entities: walk those, keep the visible ones (2026-12-03, see astatine$marks)
+		int sections = TerrainRenderer.blockEntitySectionCount();
+		if (this.astatine$beLists == null) {
+			this.astatine$beCoords = new int[3 * 1024];
+			@SuppressWarnings("unchecked") List<BlockEntity>[] lists = new List[1024];
+			this.astatine$beLists = lists;
+		}
+		if (sections * 2 < count && sections <= this.astatine$beLists.length) {
+			Entity cam = this.minecraft.getCamera();
+			double cx = cam.lastX + (cam.x - cam.lastX) * tickDelta, cz = cam.lastZ + (cam.z - cam.lastZ) * tickDelta;
+			int radius = this.lastViewDistance + 1;
+			this.astatine$markVisible(count, address, ((int) Math.floor(cx) >> 4) - radius, ((int) Math.floor(cz) >> 4) - radius, radius * 2 + 1);
+			int n = TerrainRenderer.collectBlockEntitySections(this.astatine$beCoords, this.astatine$beLists);
+			for (int s = 0; s < n; s++) {
+				List<BlockEntity> blockEntities = this.astatine$beLists[s];
+				this.astatine$beLists[s] = null;
+				if (!this.astatine$visible(this.astatine$beCoords[s * 3], this.astatine$beCoords[s * 3 + 1], this.astatine$beCoords[s * 3 + 2])) continue;
+				for (BlockEntity blockEntity : blockEntities) {
+					if (!astatine$hasRenderer(blockEntity)) continue;
+					if (frustum != null && !(blockEntity instanceof net.minecraft.block.entity.BeaconBlockEntity)) {
+						BlockPos pos = blockEntity.getPos();
+						double x = pos.getX(), y = pos.getY(), z = pos.getZ();
+						if (!frustum.isVisible(x - 1, y - 1, z - 1, x + 2, y + 2, z + 2)) continue;
+					}
+					BlockEntityRenderDispatcher.INSTANCE.render(blockEntity, tickDelta, -1);
+				}
+			}
+			yt.ren.astatine.terrain.PistonGhosts.render();
+			return;
+		}
 		for (int i = 0; i < count; i++) {
 			long at = address + i * 12L;
 			List<BlockEntity> blockEntities = TerrainRenderer.blockEntities(Memory.INSTANCE.getInt(at), Memory.INSTANCE.getInt(at + 4), Memory.INSTANCE.getInt(at + 8));

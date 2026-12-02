@@ -1,3 +1,4 @@
+#include "core/flags.h"
 #include "render/renderer.h"
 
 #include "core/error.h"
@@ -281,7 +282,7 @@ namespace at {
             directHold--;
             next = nullptr;
         }
-        if (!directAllowed || externalPass || directBlocked.load(std::memory_order_relaxed) ||
+        if (!flags::get(flags::DIRECT) || externalPass || directBlocked.load(std::memory_order_relaxed) ||
             replayRendering.load(std::memory_order_relaxed)) next = nullptr;
         if (next && (next->width() != surface->width() || next->height() != surface->height())) next = nullptr;
         // A picture that is still bound as a texture can be sampled without being bound again

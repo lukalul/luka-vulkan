@@ -30,7 +30,7 @@ public abstract class ItemRendererMeshMixin {
 
 	@Inject(method = "render(Lnet/minecraft/client/render/model/block/BakedModel;ILnet/minecraft/item/ItemStack;)V", at = @At("HEAD"), cancellable = true)
 	private void astatine$drawMesh(BakedModel model, int color, ItemStack stack, CallbackInfo callback) {
-		if (!ItemMeshes.ENABLED || GLCompat.isCompiling()) return;
+		if (!yt.ren.astatine.compat.RigFlags.ITEM_MESHES || GLCompat.isCompiling()) return;
 		long key = ItemMeshes.key(model, color, stack);
 		long mesh = ItemMeshes.find(model, key);
 		if (mesh == ItemMeshes.NONE) {

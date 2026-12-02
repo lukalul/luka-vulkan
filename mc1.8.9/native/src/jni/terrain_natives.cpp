@@ -1,4 +1,5 @@
 #include "jni/jvm.h"
+#include "core/flags.h"
 
 #include "core/error.h"
 #include "render/commands.h"
@@ -149,6 +150,61 @@ AT_EXPORT(void, terrainSnapshotCommit)(JNIEnv *env, jclass, jlong snapshot, jint
 
 AT_EXPORT(void, terrainSnapshotCopyClones)(JNIEnv *env, jclass, jlong snapshot) {
     jvm::handled(env, [&] { pointer<Snapshot>(snapshot)->copyClones(); });
+}
+
+// luka (2026-12-02): mesh viewer dump, see Terrain::requestMeshDump
+AT_EXPORT(void, terrainMeshDump)(JNIEnv *env, jclass, jstring path, jint radius) {
+    jvm::handled(env, [&] {
+        const char *chars = env->GetStringUTFChars(path, nullptr);
+        std::string value = chars ? chars : "";
+        if (chars) env->ReleaseStringUTFChars(path, chars);
+        Renderer::get().terrain->requestMeshDump(value, radius);
+    });
+}
+
+// luka (2026-12-02): live A/B switches (core/flags.h), for the rig's in-game comparisons
+AT_EXPORT(jboolean, setFlag)(JNIEnv *env, jclass, jstring name, jint value) {
+    jboolean known = JNI_FALSE;
+    jvm::handled(env, [&] {
+        const char *chars = env->GetStringUTFChars(name, nullptr);
+        std::string key = chars ? chars : "";
+        if (chars) env->ReleaseStringUTFChars(name, chars);
+        known = flags::set(key, value) ? JNI_TRUE : JNI_FALSE;
+    });
+    return known;
+}
+
+AT_EXPORT(jstring, describeFlags)(JNIEnv *env, jclass) {
+    return env->NewStringUTF(flags::describe().c_str());
+}
+
+AT_EXPORT(jint, terrainMeshDumpStatus)(JNIEnv *env, jclass) {
+    jint status = 0;
+    jvm::handled(env, [&] { status = Renderer::get().terrain->takeMeshDumpStatus(); });
+    return status;
+}
+
+// luka (2026-12-02): extra quads for this build, 22 floats each: 4 x (x, y, z), 4 x (u, v), colour bits, block index bits
+AT_EXPORT(void, terrainSnapshotExtras)(JNIEnv *env, jclass, jlong snapshot, jfloatArray data, jint count) {
+    jvm::handled(env, [&] {
+        Snapshot *target = pointer<Snapshot>(snapshot);
+        target->extras.resize(static_cast<std::size_t>(count));
+        if (count <= 0) return;
+        std::vector<float> floats(static_cast<std::size_t>(count) * 22);
+        env->GetFloatArrayRegion(data, 0, count * 22, floats.data());
+        for (jint q = 0; q < count; q++) {
+            const float *f = &floats[static_cast<std::size_t>(q) * 22];
+            Snapshot::ExtraQuad &extra = target->extras[static_cast<std::size_t>(q)];
+            for (int v = 0; v < 4; v++) {
+                for (int axis = 0; axis < 3; axis++) extra.position[v][axis] = f[v * 3 + axis];
+                extra.uv[v][0] = f[12 + v * 2];
+                extra.uv[v][1] = f[12 + v * 2 + 1];
+            }
+            std::memcpy(&extra.color, &f[20], 4);
+            extra.color |= 0xFF000000u; // sent without alpha (see TextQuads.kt)
+            std::memcpy(&extra.index, &f[21], 4);
+        }
+    });
 }
 
 AT_EXPORT(void, terrainRelease)(JNIEnv *env, jclass, jlong snapshot) {

@@ -7,12 +7,14 @@
 #include "terrain/culling.h"
 #include "terrain/mesher.h"
 #include "terrain/occlusion.h"
+#include "terrain/raster.h"
 #include "terrain/snapshot.h"
 #include "terrain/tables.h"
 #include "vulkan/staging_pool.h"
 #include "vulkan/memory.h"
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <thread>
@@ -94,6 +96,7 @@ namespace at {
             bool compiled = false;
             Visibility visibility = 0;
             std::unique_ptr<OpaqueMask> opaque;
+            std::vector<u32> occluders; // luka (2026-12-02): see raster.h
             SectionLayer layers[LAYERS];
             u32 frame = 0;
             u64 dirtySequence = 0;
@@ -123,6 +126,24 @@ namespace at {
             void clear();
 
             void markDirty(i32 minX, i32 minY, i32 minZ, i32 maxX, i32 maxY, i32 maxZ, bool important, u64 sequence);
+
+            /*
+             * luka (2026-12-02, owner: "a visual 3D meshing displayer that shows what's meshed with what"): rebuilds the
+             * sections within `radius` of the camera once more, keeps every quad the mesher writes for them (with its
+             * layer, facing group and greedy merge size), their buffer places and occluder boxes, and writes it all to
+             * `path` for tools/luka/meshview.html. Any thread; started by the render thread at its next setup.
+             */
+            void requestMeshDump(const std::string &path, i32 radius);
+
+            /** 0 nothing, 1 running, 2 written, 3 written with sections missing (they were not rebuilt within 5 s), 4 failed. */
+            i32 meshDumpStatus() const { return dumpStatus.load(std::memory_order_acquire); }
+
+            /** The status, and back to 0 once it is a final one (2, 3, 4). */
+            i32 takeMeshDumpStatus() {
+                i32 status = dumpStatus.load(std::memory_order_acquire);
+                if (status >= 2) dumpStatus.compare_exchange_strong(status, 0);
+                return status;
+            }
 
             u64 nextDirtySequence() { return ++dirtyCounter; }
 
@@ -337,6 +358,35 @@ namespace at {
             u32 drawnLastFrame = 0;
             u64 uploadedBytes = 0;
             Culler culler;
+            // luka (2026-12-02): raster occlusion test on the frustum-visible list (raster.h); ASTATINE_RASTER_CULL=off
+            OcclusionRaster raster;
+
+            // luka (2026-12-02): mesh dump (requestMeshDump)
+            void startMeshDump();
+            void collectMeshDump(const Section &section, std::size_t slot, const MeshResult &result);
+            void finishMeshDump(bool partial);
+            std::mutex dumpRequestLock;
+            std::string dumpRequestPath;
+            i32 dumpRequestRadius = 0;
+            bool dumpRequested = false;
+            std::atomic<bool> dumpActive{false};
+            std::atomic<i32> dumpStatus{0};
+            i32 dumpX = 0, dumpY = 0, dumpZ = 0, dumpRadius = 0;
+            std::string dumpPath;
+            std::vector<u8> dumpWaiting;
+            u32 dumpRemaining = 0, dumpSections = 0;
+            std::vector<u8> dumpBytes;
+            std::chrono::steady_clock::time_point dumpDeadline;
+            float rasterYield = 0.1f;
+            u32 rasterPause = 0;
+            unsigned seenFlags = 0; // flags::generation when the visible list was last built
+            // tuning by frame time (Terrain::rasterTune)
+            void rasterTune();
+            std::chrono::steady_clock::time_point tuneLast{}, tuneHoldUntil{};
+            double tuneSum = 0.0, tuneWith = 0.0;
+            u32 tuneFrames = 0;
+            int tunePhase = 0;
+            bool tuneUseRaster = false, rasterTuned = true;
         };
     } // namespace terrain
 

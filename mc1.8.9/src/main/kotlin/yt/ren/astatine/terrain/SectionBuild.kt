@@ -54,6 +54,7 @@ class SectionBuild(
         val present = Memory.getInt(snapshot + Snapshots.PRESENT_MASK) and (1 shl 13) != 0
         if (!present) return
         val baked = BakedBlockEntities.Result()
+        val text = TEXT.get().also { it.clear() }
         for (index in 0 until 4096) {
             val raw = Memory.getChar(states + index * 2L).code
             val java = flags[raw].toInt()
@@ -71,6 +72,7 @@ class SectionBuild(
                     if (baked.model >= 0) {
                         Memory.putInt(snapshot + Snapshots.MODELS + index * 4L, baked.model)
                         overrides = overrides or Snapshots.OVERRIDE_MODEL
+                        if (blockEntity is net.minecraft.block.entity.SignBlockEntity) BakedBlockEntities.signText(blockEntity, state, index, text)
                     }
                     val renderer = if (baked.dynamic) BlockEntityRenderDispatcher.INSTANCE.getRenderer<BlockEntity>(blockEntity) else null
                     if (renderer != null) {
@@ -134,9 +136,12 @@ class SectionBuild(
             }
             if (overrides != 0) Memory.putByte(snapshot + Snapshots.OVERRIDES + index, overrides.toByte())
         }
+        if (text.count > 0) Native.terrainSnapshotExtras(snapshot, text.data, text.count)
     }
 
     private companion object {
+        /** luka (2026-12-02): sign text quads of the section being resolved, one buffer per builder thread. */
+        val TEXT: ThreadLocal<TextQuads> = ThreadLocal.withInitial { TextQuads() }
         val DIRECTIONS: Array<Direction> = Direction.entries.toTypedArray()
     }
 }

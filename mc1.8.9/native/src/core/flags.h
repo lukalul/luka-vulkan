@@ -1,0 +1,35 @@
+#pragma once
+
+#include <atomic>
+#include <string>
+
+namespace at::flags {
+    /*
+     * luka (2026-12-02, owner: "speed everything up"): A/B switches that can change while the game runs
+     * (Native.setFlag / RigFlags), so a comparison runs as A, B, A, B in one game instead of one game per setting. Each
+     * starts from its ASTATINE_* environment variable, as before.
+     */
+    enum Id : int {
+        RASTER_CULL,      // ASTATINE_RASTER_CULL: 0 off, 1 on (default), 2 tuned by frame time
+        RASTER_BUDGET_US, // ASTATINE_RASTER_BUDGET_US: the raster pass's cap per frame (default 1500)
+        SPLIT,            // ASTATINE_SPLIT: 1 = the frame goes to the GPU in two parts (default), 0 = one
+        DIRECT,           // ASTATINE_DIRECT: 1 = draw straight into the window when possible (default)
+        NEAR_FIRST,       // ASTATINE_ORDER: 1 = solid sections nearest first (default), 0 = buffer order ("buffer")
+        PRESENT_EVERY,    // ASTATINE_PRESENT_EVERY: diagnostic, show only every Nth frame (default 1)
+        COUNT
+    };
+
+    extern std::atomic<int> values[COUNT];
+    /** Goes up on every set(): users that cache work done under the old values (the visible list) redo it. */
+    extern std::atomic<unsigned> generation;
+
+    inline int get(Id id) {
+        return values[id].load(std::memory_order_relaxed);
+    }
+
+    /** Sets a flag by name (case-insensitive, with or without ASTATINE_); false if there is none of that name. */
+    bool set(const std::string &name, int value);
+
+    /** "NAME=value ..." for every flag. */
+    std::string describe();
+} // namespace at::flags

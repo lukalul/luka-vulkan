@@ -305,6 +305,17 @@ object Native {
     @JvmStatic
     external fun terrainSnapshotCopyClones(snapshot: Long)
 
+    /** luka (2026-12-02): quads outside the model table for this build (sign text), 22 floats each; see terrain_natives. */
+    @JvmStatic
+    external fun terrainSnapshotExtras(snapshot: Long, data: FloatArray, count: Int)
+
+    /** luka (2026-12-02): live A/B switches (native core/flags.h); false for an unknown name. */
+    @JvmStatic
+    external fun setFlag(name: String, value: Int): Boolean
+
+    @JvmStatic
+    external fun describeFlags(): String
+
     @JvmStatic
     external fun terrainBuild(snapshot: Long)
 
