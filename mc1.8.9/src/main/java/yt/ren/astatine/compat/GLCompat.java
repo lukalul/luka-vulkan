@@ -220,6 +220,10 @@ public final class GLCompat {
 	}
 
 	public static void glTexParameteri(int target, int name, int value) {
+		if (name >= 0x8E42 && name <= 0x8E45) { // luka: GL_TEXTURE_SWIZZLE_R..A, applied to the picture's pixels here
+			swizzle(name, value);
+			return;
+		}
 		glTexParameterf(target, name, value);
 	}
 
@@ -386,7 +390,16 @@ public final class GLCompat {
 		boolean floating;
 		boolean ownedByFramebuffer;
 		final Map<Integer, Float> parameters = new HashMap<>();
+		/** luka: the internal format given to glTexImage2D (alpha / luminance / red pictures are shown differently). */
+		int internalFormat = 0x1908;
+		/** luka: GL_TEXTURE_SWIZZLE_R/G/B/A, as GL source names (identity by default). */
+		final int[] swizzle = {0x1903, 0x1904, 0x1905, 0x1906};
+		/** luka: RGBA copy of a one- or two-component picture, so a swizzle set after the upload can be applied. */
+		byte[] copy;
 	}
+
+	// luka: unpack layout for glTexImage2D / glTexSubImage2D (glPixelStorei)
+	private static int unpackAlignment = 4, unpackRowLength, unpackSkipRows, unpackSkipPixels;
 
 	private static final class Fbo {
 		long handle;
@@ -469,6 +482,8 @@ public final class GLCompat {
 		Tex tex = TEXTURES.computeIfAbsent(name, key -> new Tex());
 		tex.width = width;
 		tex.height = height;
+		tex.internalFormat = internalFormat;
+		tex.copy = null;
 		tex.floating = internalFormat == 0x881A; // GL_RGBA16F: storage comes with its framebuffer
 		if (tex.floating) return;
 		if (!TextureNames.has(name)) {
@@ -478,13 +493,175 @@ public final class GLCompat {
 		long handle = TextureNames.handle(name);
 		Native.textureAllocate(handle, width, height);
 		if (pixels == null) return;
-		ByteBuffer bgra = ByteBuffer.allocateDirect(width * height * 4).order(ByteOrder.nativeOrder());
-		for (int i = 0, at = pixels.position(), n = width * height; i < n; i++, at += 4) {
-			byte a = pixels.get(at), b = pixels.get(at + 1), c = pixels.get(at + 2), d = pixels.get(at + 3);
-			if (format == 0x1908) bgra.put(c).put(b).put(a).put(d); // GL_RGBA
-			else bgra.put(a).put(b).put(c).put(d);
+		upload(tex, handle, 0, 0, width, height, format, type, pixels);
+	}
+
+	// luka (2026-12-04, overlays such as Loam drew their text as solid boxes): mods upload pictures in every format GL 1-3
+	// knows, often one byte per pixel (GL_ALPHA / GL_RED font atlases) and in parts (glTexSubImage2D, which did nothing
+	// here). Everything is turned into the renderer's BGRA8 the way OpenGL's fixed pipeline would show it.
+
+	public static void glTexImage2D(int target, int level, int internalFormat, int width, int height, int border, int format, int type, IntBuffer pixels) {
+		glTexImage2D(target, level, internalFormat, width, height, border, format, type, pixels == null ? null : bytesOf(pixels));
+	}
+
+	public static void glTexImage2D(int target, int level, int internalFormat, int width, int height, int border, int format, int type, long pixels) {
+		// a pixel buffer offset (or none): the picture is allocated, its contents are not read
+		glTexImage2D(target, level, internalFormat, width, height, border, format, type, (ByteBuffer) null);
+	}
+
+	public static void glTexSubImage2D(int target, int level, int x, int y, int width, int height, int format, int type, ByteBuffer pixels) {
+		if (level != 0 || pixels == null || width <= 0 || height <= 0) return;
+		int name = TextureNames.current();
+		if (!TextureNames.has(name)) return;
+		long handle = TextureNames.handle(name);
+		Tex tex = TEXTURES.get(name);
+		if (tex == null) { // a picture the game allocated itself (TextureUtil): RGBA, its size from the renderer
+			tex = new Tex();
+			tex.width = Native.textureWidth(handle);
+			tex.height = Native.textureHeight(handle);
+			if (tex.width <= 0 || tex.height <= 0) return;
+			TEXTURES.put(name, tex);
 		}
-		Native.textureUpload(handle, 0, 0, 0, width, height, MemoryUtil.memAddress0(bgra));
+		if (tex.floating || x < 0 || y < 0 || x + width > tex.width || y + height > tex.height) return;
+		upload(tex, handle, x, y, width, height, format, type, pixels);
+	}
+
+	public static void glTexSubImage2D(int target, int level, int x, int y, int width, int height, int format, int type, IntBuffer pixels) {
+		if (pixels != null) glTexSubImage2D(target, level, x, y, width, height, format, type, bytesOf(pixels));
+	}
+
+	public static void glTexParameteriv(int target, int name, IntBuffer values) {
+		if (name == 0x8E46 && values != null && values.remaining() >= 4) { // GL_TEXTURE_SWIZZLE_RGBA
+			int at = values.position();
+			for (int i = 0; i < 4; i++) swizzle(0x8E42 + i, values.get(at + i));
+		} else if (values != null && values.hasRemaining()) {
+			glTexParameteri(target, name, values.get(values.position()));
+		}
+	}
+
+	private static ByteBuffer bytesOf(IntBuffer pixels) {
+		return MemoryUtil.memByteBuffer(MemoryUtil.memAddress(pixels), pixels.remaining() * 4).order(ByteOrder.nativeOrder());
+	}
+
+	/** Components per pixel for a GL pixel format, 0 for one not handled. */
+	private static int components(int format) {
+		switch (format) {
+			case 0x1903: case 0x1904: case 0x1905: case 0x1906: case 0x1909: return 1; // RED GREEN BLUE ALPHA LUMINANCE
+			case 0x190A: case 0x8227: return 2; // LUMINANCE_ALPHA, RG
+			case 0x1907: case 0x80E0: return 3; // RGB, BGR
+			case 0x1908: case 0x80E1: return 4; // RGBA, BGRA
+			default: return 0;
+		}
+	}
+
+	/** The picture's base format as the fixed pipeline sees it: 1 alpha, 2 luminance, 3 luminance+alpha, 4 intensity, 5 red, 6 red+green, 7 rgb, 0 rgba. */
+	private static int base(int internalFormat) {
+		switch (internalFormat) {
+			case 0x1906: case 0x803B: case 0x803C: case 0x803D: case 0x803E: return 1;
+			case 1: case 0x1909: case 0x803F: case 0x8040: case 0x8041: case 0x8042: return 2;
+			case 2: case 0x190A: case 0x8043: case 0x8044: case 0x8045: case 0x8046: case 0x8047: case 0x8048: return 3;
+			case 0x8049: case 0x804A: case 0x804B: case 0x804C: case 0x804D: return 4;
+			case 0x1903: case 0x8229: case 0x822A: return 5;
+			case 0x8227: case 0x822B: case 0x822C: return 6;
+			case 3: case 0x1907: case 0x804F: case 0x8050: case 0x8051: case 0x8052: case 0x8053: case 0x8054: case 0x8C40: case 0x8C41: return 7;
+			default: return 0;
+		}
+	}
+
+	/** Reads width x height pixels from the unpack layout, converts them and sends them to the renderer. */
+	private static void upload(Tex tex, long handle, int x, int y, int width, int height, int format, int type, ByteBuffer pixels) {
+		int components = components(format);
+		boolean packed = type == 0x8367 || type == 0x8035; // GL_UNSIGNED_INT_8_8_8_8(_REV)
+		if (components == 0 || !(type == 0x1401 || type == 0x1400 || packed && components == 4)) return;
+		int pixelBytes = components;
+		int rowPixels = unpackRowLength > 0 ? unpackRowLength : width;
+		int stride = (rowPixels * pixelBytes + unpackAlignment - 1) / unpackAlignment * unpackAlignment;
+		int start = pixels.position() + unpackSkipRows * stride + unpackSkipPixels * pixelBytes;
+		if (start < 0 || (long) start + (long) (height - 1) * stride + (long) width * pixelBytes > pixels.limit()) return;
+		boolean swap = type == 0x8035 && ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN; // 8_8_8_8: first component in the high byte
+		int base = base(tex.internalFormat);
+		// one- and two-component pictures keep a copy, so a later swizzle (GL_TEXTURE_SWIZZLE_*) can be applied to them
+		if (tex.copy == null && (base >= 1 && base <= 6) && (long) tex.width * tex.height <= 4096L * 4096L) tex.copy = new byte[tex.width * tex.height * 4];
+		ByteBuffer out = ByteBuffer.allocateDirect(width * height * 4).order(ByteOrder.nativeOrder());
+		int[] rgba = new int[4];
+		for (int row = 0; row < height; row++) {
+			int at = start + row * stride;
+			for (int col = 0; col < width; col++, at += pixelBytes) {
+				int c0 = pixels.get(swap ? at + 3 : at) & 255;
+				int c1 = components > 1 ? pixels.get(swap ? at + 2 : at + 1) & 255 : 0;
+				int c2 = components > 2 ? pixels.get(swap ? at + 1 : at + 2) & 255 : 0;
+				int c3 = components > 3 ? pixels.get(swap ? at : at + 3) & 255 : 255;
+				int r, g, b, a;
+				switch (format) {
+					case 0x1903: r = c0; g = 0; b = 0; a = 255; break; // RED
+					case 0x1904: r = 0; g = c0; b = 0; a = 255; break; // GREEN
+					case 0x1905: r = 0; g = 0; b = c0; a = 255; break; // BLUE
+					case 0x1906: r = 0; g = 0; b = 0; a = c0; break; // ALPHA
+					case 0x1909: r = g = b = c0; a = 255; break; // LUMINANCE
+					case 0x190A: r = g = b = c0; a = c1; break; // LUMINANCE_ALPHA
+					case 0x8227: r = c0; g = c1; b = 0; a = 255; break; // RG
+					case 0x1907: r = c0; g = c1; b = c2; a = 255; break; // RGB
+					case 0x80E0: r = c2; g = c1; b = c0; a = 255; break; // BGR
+					case 0x80E1: r = c2; g = c1; b = c0; a = c3; break; // BGRA
+					default: r = c0; g = c1; b = c2; a = c3; break; // RGBA
+				}
+				// what the stored picture holds, as RGBA (the fixed pipeline's view of an alpha / luminance / red texture)
+				switch (base) {
+					case 1: rgba[0] = rgba[1] = rgba[2] = 255; rgba[3] = a; break;
+					case 2: rgba[0] = rgba[1] = rgba[2] = r; rgba[3] = 255; break;
+					case 3: rgba[0] = rgba[1] = rgba[2] = r; rgba[3] = a; break;
+					case 4: rgba[0] = rgba[1] = rgba[2] = rgba[3] = r; break;
+					case 5: rgba[0] = r; rgba[1] = 0; rgba[2] = 0; rgba[3] = 255; break;
+					case 6: rgba[0] = r; rgba[1] = g; rgba[2] = 0; rgba[3] = 255; break;
+					case 7: rgba[0] = r; rgba[1] = g; rgba[2] = b; rgba[3] = 255; break;
+					default: rgba[0] = r; rgba[1] = g; rgba[2] = b; rgba[3] = a; break;
+				}
+				if (tex.copy != null) {
+					int to = ((y + row) * tex.width + x + col) * 4;
+					if (to >= 0 && to + 3 < tex.copy.length) {
+						tex.copy[to] = (byte) rgba[0]; tex.copy[to + 1] = (byte) rgba[1]; tex.copy[to + 2] = (byte) rgba[2]; tex.copy[to + 3] = (byte) rgba[3];
+					}
+				}
+				putSwizzled(out, tex, rgba);
+			}
+		}
+		Native.textureUpload(handle, 0, x, y, width, height, MemoryUtil.memAddress0(out));
+	}
+
+	/** Writes one RGBA pixel as the renderer's BGRA, through the picture's swizzle. */
+	private static void putSwizzled(ByteBuffer out, Tex tex, int[] rgba) {
+		int r = pick(tex.swizzle[0], rgba), g = pick(tex.swizzle[1], rgba), b = pick(tex.swizzle[2], rgba), a = pick(tex.swizzle[3], rgba);
+		out.put((byte) b).put((byte) g).put((byte) r).put((byte) a);
+	}
+
+	private static int pick(int source, int[] rgba) {
+		switch (source) {
+			case 0x1903: return rgba[0]; // GL_RED
+			case 0x1904: return rgba[1]; // GL_GREEN
+			case 0x1905: return rgba[2]; // GL_BLUE
+			case 0x1906: return rgba[3]; // GL_ALPHA
+			case 0: return 0; // GL_ZERO
+			case 1: return 255; // GL_ONE
+			default: return 0;
+		}
+	}
+
+	/** GL_TEXTURE_SWIZZLE_R/G/B/A on the bound picture; a kept copy is sent again through the new swizzle. */
+	private static void swizzle(int name, int value) {
+		int index = name - 0x8E42;
+		if (index < 0 || index > 3) return;
+		int bound = TextureNames.current();
+		Tex tex = TEXTURES.computeIfAbsent(bound, key -> new Tex());
+		if (tex.swizzle[index] == value) return;
+		tex.swizzle[index] = value;
+		if (tex.copy == null || !TextureNames.has(bound) || tex.width <= 0 || tex.height <= 0) return;
+		ByteBuffer out = ByteBuffer.allocateDirect(tex.width * tex.height * 4).order(ByteOrder.nativeOrder());
+		int[] rgba = new int[4];
+		for (int i = 0; i < tex.copy.length; i += 4) {
+			rgba[0] = tex.copy[i] & 255; rgba[1] = tex.copy[i + 1] & 255; rgba[2] = tex.copy[i + 2] & 255; rgba[3] = tex.copy[i + 3] & 255;
+			putSwizzled(out, tex, rgba);
+		}
+		Native.textureUpload(TextureNames.handle(bound), 0, 0, 0, tex.width, tex.height, MemoryUtil.memAddress0(out));
 	}
 
 	public static int glGenFramebuffers() {
@@ -809,6 +986,10 @@ public final class GLCompat {
 
 	public static void glPixelStorei(int name, int value) {
 		if (name == 0x0D05) packAlignment = Math.max(1, value); // GL_PACK_ALIGNMENT
+		else if (name == 0x0CF5) unpackAlignment = Math.max(1, value); // GL_UNPACK_ALIGNMENT
+		else if (name == 0x0CF2) unpackRowLength = Math.max(0, value); // GL_UNPACK_ROW_LENGTH
+		else if (name == 0x0CF3) unpackSkipRows = Math.max(0, value); // GL_UNPACK_SKIP_ROWS
+		else if (name == 0x0CF4) unpackSkipPixels = Math.max(0, value); // GL_UNPACK_SKIP_PIXELS
 	}
 
 	public static void glReadPixels(int x, int y, int width, int height, int format, int type, long offset) {

@@ -16,5 +16,7 @@ class Astatine : PreLaunchEntrypoint {
         // luka: no window at all for replay renders: SDL's offscreen driver never shows anything
         if (Headless.enabled) DisplaySdl.instance().setWindowHint(SDL_HINT_VIDEO_DRIVER, "offscreen")
         DisplaySdl.instance().setSurface(VulkanSurface())
+        // luka: the client's Render Scale card hands the scale to the renderer (render/RenderScale)
+        System.setProperty(yt.ren.astatine.render.RenderScale.SUPPORTED, "true")
     }
 }

@@ -169,6 +169,12 @@ namespace at {
         void copyFramebuffer(Framebuffer *source, Framebuffer *destination, const i32 (&sourceRect)[4],
                              const i32 (&destinationRect)[4], bool linear);
 
+        // luka: render scale. Between these two the game's main picture is drawn into a picture of percent
+        // of its size, which renderScaleEnd stretches over it; see renderer.cpp
+        void renderScaleBegin(Framebuffer *picture, u32 percent, bool nearest);
+
+        void renderScaleEnd();
+
         void flush();
 
         void setVsync(bool enabled) const;
@@ -355,6 +361,14 @@ namespace at {
         std::vector<u32> packetOrder;
 
         [[nodiscard]] VkRect2D currentScissor() const;
+
+        [[nodiscard]] VkViewport currentViewport() const;
+
+        // luka: render scale (renderScaleBegin). scaleSource is the game's main picture while the world is being drawn
+        // into scaleTarget instead, null otherwise; scaleTarget lives on while the scale stays below or above 100 %.
+        Framebuffer *scaleSource = nullptr;
+        Framebuffer *scaleTarget = nullptr;
+        bool scaleNearest = false;
 
         void bindPipeline(VkPipeline pipeline);
 

@@ -24,6 +24,8 @@ public final class RigFlags {
 	public static volatile boolean SKULL_CACHE = on("ASTATINE_SKULL_CACHE");
 	/** Only switches baking off live: the entity textures are put in the atlas at its stitch, when this was on. */
 	public static volatile boolean BAKE_BLOCK_ENTITIES = on("ASTATINE_BAKE_BLOCK_ENTITIES");
+	/** Particles in sections the terrain culling hid are not drawn (2026-12-03, ParticleCull). */
+	public static volatile boolean PARTICLE_CULL = on("ASTATINE_PARTICLE_CULL");
 
 	private RigFlags() {
 	}
@@ -63,6 +65,7 @@ public final class RigFlags {
 			case "SIGN_LOD": SIGN_LOD = bool(value); break;
 			case "SIGN_LOD_PX": SIGN_LOD_PX = Float.parseFloat(value.trim()); break;
 			case "SKULL_CACHE": SKULL_CACHE = bool(value); break;
+			case "PARTICLE_CULL": PARTICLE_CULL = bool(value); break;
 			case "BAKE_SIGN_TEXT": BAKE_SIGN_TEXT = bool(value); rebuild = true; break;
 			case "BAKE_BLOCK_ENTITIES": BAKE_BLOCK_ENTITIES = bool(value); rebuild = true; break;
 			default: {

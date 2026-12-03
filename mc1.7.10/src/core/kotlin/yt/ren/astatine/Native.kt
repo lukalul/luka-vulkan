@@ -189,6 +189,13 @@ object Native {
         destinationX0: Int, destinationY0: Int, destinationX1: Int, destinationY1: Int, linear: Boolean,
     )
 
+    // luka: render scale; between these the game's main framebuffer is drawn at percent of its size (render/RenderScale)
+    @JvmStatic
+    external fun renderScaleBegin(framebuffer: Long, percent: Int, nearest: Boolean)
+
+    @JvmStatic
+    external fun renderScaleEnd()
+
     // luka: a mod's GLSL program as Vulkan GLSL (compat/CustomProgram); its id, or 0 with the reason in programLog
     @JvmStatic
     external fun programCreate(vertex: String, fragment: String): Int

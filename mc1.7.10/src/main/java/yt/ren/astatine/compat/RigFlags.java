@@ -23,6 +23,8 @@ public final class RigFlags {
 	public static volatile boolean BAKE_SKULLS = true;
 	/** Worn heads and skulls: owner profile, textures and skin name kept per object (2026-12-03, SkullCacheMixin). */
 	public static volatile boolean SKULL_CACHE = !"off".equalsIgnoreCase(System.getenv("ASTATINE_SKULL_CACHE"));
+	/** Particles in sections the terrain culling hid are not drawn (2026-12-03, ParticleCull). */
+	public static volatile boolean PARTICLE_CULL = !"off".equalsIgnoreCase(System.getenv("ASTATINE_PARTICLE_CULL"));
 
 	private RigFlags() {
 	}
@@ -61,6 +63,7 @@ public final class RigFlags {
 			case "SIGN_LOD_PX": SIGN_LOD_PX = Float.parseFloat(value.trim()); break;
 			case "BAKE_SIGNS": BAKE_SIGNS = bool(value); rebuild = true; break;
 			case "BAKE_SKULLS": BAKE_SKULLS = bool(value); rebuild = true; break;
+			case "PARTICLE_CULL": PARTICLE_CULL = bool(value); break;
 			case "SKULL_CACHE": SKULL_CACHE = bool(value); break;
 			default: {
 				int number;

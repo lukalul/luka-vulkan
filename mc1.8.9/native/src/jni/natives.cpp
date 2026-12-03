@@ -471,6 +471,24 @@ AT_EXPORT(void, framebufferCopy)(JNIEnv *env, jclass, jlong source, jlong destin
     });
 }
 
+// luka: render scale around the world pass (Renderer::renderScaleBegin; the Java side is render/RenderScale)
+AT_EXPORT(void, renderScaleBegin)(JNIEnv *env, jclass, jlong framebuffer, jint percent, jboolean nearest) {
+    jvm::handled(env, [&] {
+        if (!Renderer::ready()) return;
+        Renderer::get().command(op::RENDER_SCALE_BEGIN, op::RenderScale{
+                                    static_cast<u64>(framebuffer), static_cast<u32>(std::max(percent, 0)),
+                                    nearest ? 1u : 0u
+                                });
+    });
+}
+
+AT_EXPORT(void, renderScaleEnd)(JNIEnv *env, jclass) {
+    jvm::handled(env, [&] {
+        if (!Renderer::ready()) return;
+        Renderer::get().command(op::RENDER_SCALE_END, op::Flag{0, 0});
+    });
+}
+
 // luka: a mod's GLSL program, already rewritten as Vulkan GLSL by GLCompat. Returns its id, or 0 with the reason
 // in programLog.
 static std::string programFailure;

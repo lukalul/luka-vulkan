@@ -268,7 +268,88 @@ namespace at {
 
     void Renderer::bindTarget(DrawTarget *next) {
         requested = next;
+        // luka: render scale: the world goes into the scaled picture whenever the game binds its main one
+        if (scaleSource && next == scaleSource) {
+            switchTarget(scaleTarget);
+            return;
+        }
         switchTarget(next == direct ? surface.get() : next);
+    }
+
+    // luka: render scale (luka V2). The game's world pass (GameRenderer.renderWorld) is drawn into scaleTarget, a
+    // picture of percent of the main picture's size, and renderScaleEnd stretches it over the main picture before
+    // the HUD. Only the main picture is swapped: every other framebuffer the world pass binds (entity outlines, the
+    // motion blur hand layer) keeps its size, and viewports and scissors are scaled only while drawing into
+    // scaleTarget (currentViewport, currentScissor), so the game and the mods keep using window-sized numbers. While
+    // the main picture is drawn straight into the window (updateDirect), the stretch goes straight into the window,
+    // so a scaled frame costs one copy and a frame at 100 % (no begin at all) is exactly what it was.
+    void Renderer::renderScaleBegin(Framebuffer *picture, u32 percent, bool nearest) {
+        renderScaleEnd();
+        bool off = !picture || !picture->color || percent == 100 || percent == 0 || externalPass ||
+                   replayRendering.load(std::memory_order_relaxed);
+        u32 limit = std::max<u32>(contextValue->device->maxImageDimension, 1);
+        u32 width = off ? 0 : clamp<u32>((picture->width() * percent + 50) / 100, 1, limit);
+        u32 height = off ? 0 : clamp<u32>((picture->height() * percent + 50) / 100, 1, limit);
+        if (scaleTarget && (off || scaleTarget->width() != width || scaleTarget->height() != height)) {
+            releaseFramebuffer(scaleTarget);
+            scaleTarget = nullptr;
+        }
+        if (off || (width == picture->width() && height == picture->height())) return;
+        // the world goes where the game bound before it: not the main picture (framebuffers switched off) = no scale
+        if (requested != picture) return;
+        if (!scaleTarget) scaleTarget = createFramebuffer(width, height, true);
+        scaleSource = picture;
+        scaleNearest = nearest && percent < 100;
+        switchTarget(scaleTarget);
+    }
+
+    void Renderer::renderScaleEnd() {
+        Framebuffer *picture = scaleSource;
+        if (!picture) return;
+        scaleSource = nullptr;
+        ensureRecording();
+        endPass(); // the world's last draws, and a clear still waiting for the scaled picture
+        bool window = picture == direct;
+        VkImage destination = VK_NULL_HANDLE;
+        VkImageLayout layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        if (window) {
+            if (surface->acquireImage()) {
+                destination = surface->image();
+                layout = surface->layout();
+            }
+            // a clear of the window held back from before the world would wipe the picture once the window is bound
+            heldClear &= ~CLEAR_COLOR;
+        } else if (picture->color) {
+            destination = picture->color->handle;
+        }
+        if (destination && scaleTarget && scaleTarget->color) {
+            VkImage image = scaleTarget->color->handle;
+            auto sourceWidth = static_cast<i32>(scaleTarget->width()), sourceHeight = static_cast<i32>(scaleTarget->height());
+            auto width = static_cast<i32>(window ? surface->width() : picture->width());
+            auto height = static_cast<i32>(window ? surface->height() : picture->height());
+            imageBarrier(main, image, VK_IMAGE_ASPECT_COLOR_BIT, 1, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                         VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+            // the whole picture is replaced, so what it held does not matter
+            imageBarrier(main, destination, VK_IMAGE_ASPECT_COLOR_BIT, 1, VK_IMAGE_LAYOUT_UNDEFINED,
+                         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+            VkImageBlit region{};
+            region.srcSubresource = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .mipLevel = 0, .baseArrayLayer = 0, .layerCount = 1};
+            region.srcOffsets[0] = {.x = 0, .y = 0, .z = 0};
+            region.srcOffsets[1] = {.x = sourceWidth, .y = sourceHeight, .z = 1};
+            region.dstSubresource = region.srcSubresource;
+            // OpenGL counts rows from the bottom; the window's image is stored top down, framebuffers bottom up
+            region.dstOffsets[0] = {.x = 0, .y = window ? height : 0, .z = 0};
+            region.dstOffsets[1] = {.x = width, .y = window ? 0 : height, .z = 1};
+            vkCmdBlitImage(main, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, destination,
+                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region,
+                           scaleNearest ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
+            imageBarrier(main, image, VK_IMAGE_ASPECT_COLOR_BIT, 1, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            imageBarrier(main, destination, VK_IMAGE_ASPECT_COLOR_BIT, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                         layout);
+            if (window) surface->markWritten();
+        }
+        if (target == scaleTarget) switchTarget(requested == direct ? surface.get() : requested);
     }
 
     // The game draws every frame into its own picture and then copies that over the whole window. At a few
@@ -364,6 +445,10 @@ namespace at {
     }
 
     void Renderer::releaseFramebuffer(Framebuffer *framebuffer) {
+        if (scaleSource == framebuffer) {
+            scaleSource = nullptr;
+            if (target == scaleTarget) bindTarget(surface.get());
+        }
         if (direct == framebuffer) direct = nullptr;
         if (directNext == framebuffer) directNext = nullptr;
         if (requested == framebuffer) requested = target;
@@ -967,13 +1052,44 @@ namespace at {
         if (!state.scissorTest) {
             return {.offset = {.x = 0, .y = 0}, .extent = {.width = target->width(), .height = target->height()}};
         }
-        i32 y = target->pass.flipY() ? targetHeight - (state.scissorY + state.scissorHeight) : state.scissorY;
-        i32 left = clamp(state.scissorX, 0, targetWidth);
+        i32 scissorX = state.scissorX, scissorY = state.scissorY;
+        i32 scissorWidth = state.scissorWidth, scissorHeight = state.scissorHeight;
+        if (scaleSource && target == scaleTarget) {
+            // luka: render scale; the game's numbers are for the main picture
+            auto scaleEdge = [](i32 at, u32 to, u32 from) {
+                return static_cast<i32>((static_cast<i64>(at) * to + from / 2) / from);
+            };
+            i32 right = scaleEdge(scissorX + scissorWidth, target->width(), scaleSource->width());
+            i32 top = scaleEdge(scissorY + scissorHeight, target->height(), scaleSource->height());
+            scissorX = scaleEdge(scissorX, target->width(), scaleSource->width());
+            scissorY = scaleEdge(scissorY, target->height(), scaleSource->height());
+            scissorWidth = right - scissorX;
+            scissorHeight = top - scissorY;
+        }
+        i32 y = target->pass.flipY() ? targetHeight - (scissorY + scissorHeight) : scissorY;
+        i32 left = clamp(scissorX, 0, targetWidth);
         i32 top = clamp(y, 0, targetHeight);
-        i32 right = clamp(state.scissorX + state.scissorWidth, left, targetWidth);
-        i32 bottom = clamp(y + state.scissorHeight, top, targetHeight);
+        i32 right = clamp(scissorX + scissorWidth, left, targetWidth);
+        i32 bottom = clamp(y + scissorHeight, top, targetHeight);
         return {.offset = {.x = left, .y = top},
                 .extent = {.width = static_cast<u32>(right - left), .height = static_cast<u32>(bottom - top)}};
+    }
+
+    VkViewport Renderer::currentViewport() const {
+        float x = static_cast<float>(state.viewportX), y = static_cast<float>(state.viewportY);
+        float width = static_cast<float>(std::max(state.viewportWidth, 1));
+        float height = static_cast<float>(std::max(state.viewportHeight, 1));
+        if (scaleSource && target == scaleTarget) {
+            // luka: render scale; the game's numbers are for the main picture
+            float scaleX = static_cast<float>(target->width()) / static_cast<float>(scaleSource->width());
+            float scaleY = static_cast<float>(target->height()) / static_cast<float>(scaleSource->height());
+            x *= scaleX;
+            y *= scaleY;
+            width *= scaleX;
+            height *= scaleY;
+        }
+        if (target->pass.flipY()) y = static_cast<float>(target->height()) - (y + height);
+        return {x, y, width, height, 0.0f, 1.0f};
     }
 
     void Renderer::zone(int kind) {
@@ -985,6 +1101,7 @@ namespace at {
     }
 
     void Renderer::present() {
+        renderScaleEnd(); // luka: a world pass that never finished (it threw)
         ensureRecording();
         if (externalPass && std::getenv("ASTATINE_PASS_DEBUG")) log::warn("present while a shader pack pass is open");
         // The window's depth does not live past the frame, so clearing it now would be a pass for nothing
@@ -1457,15 +1574,7 @@ namespace at {
         useFixedSets();
         if (state.dirty & RenderState::VIEWPORT) {
             flushBatch();
-            i32 width = std::max(state.viewportWidth, 1);
-            i32 height = std::max(state.viewportHeight, 1);
-            i32 y = target->pass.flipY()
-                        ? static_cast<i32>(target->height()) - (state.viewportY + height)
-                        : state.viewportY;
-            VkViewport viewport{
-                static_cast<float>(state.viewportX), static_cast<float>(y), static_cast<float>(width),
-                static_cast<float>(height), 0.0f, 1.0f
-            };
+            VkViewport viewport = currentViewport();
             vkCmdSetViewport(main, 0, 1, &viewport);
             VkRect2D scissor = currentScissor();
             vkCmdSetScissor(main, 0, 1, &scissor);
@@ -1621,13 +1730,7 @@ namespace at {
 
     Renderer::DynamicState Renderer::currentDynamicState() const {
         DynamicState dynamic{};
-        i32 width = std::max(state.viewportWidth, 1);
-        i32 height = std::max(state.viewportHeight, 1);
-        i32 y = target->pass.flipY() ? static_cast<i32>(target->height()) - (state.viewportY + height) : state.viewportY;
-        dynamic.viewport = {
-            static_cast<float>(state.viewportX), static_cast<float>(y), static_cast<float>(width),
-            static_cast<float>(height), 0.0f, 1.0f
-        };
+        dynamic.viewport = currentViewport();
         dynamic.scissor = currentScissor();
         Device &device = *contextValue->device;
         dynamic.lineWidth = device.wideLines ? clamp(state.lineWidthValue, 1.0f, device.lineWidthMax) : 1.0f;

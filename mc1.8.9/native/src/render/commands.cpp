@@ -256,6 +256,7 @@ namespace at {
                 case op::DRAW: zone(prof::ZONE_IMMEDIATE); break;
                 case op::FRAMEBUFFER_BLIT:
                 case op::FRAMEBUFFER_COPY:
+                case op::RENDER_SCALE_END:
                 case op::COPY_FROM_TARGET: zone(prof::ZONE_COPIES); break;
                 case op::PRESENT: zone(prof::ZONE_PRESENT); break;
                 default: break;
@@ -329,6 +330,15 @@ namespace at {
                                 command.destinationRect, command.linear != 0);
                 break;
             }
+            case op::RENDER_SCALE_BEGIN: {
+                auto command = load<op::RenderScale>(data);
+                renderScaleBegin(reinterpret_cast<Framebuffer *>(command.framebuffer), command.percent,
+                                 command.nearest != 0);
+                break;
+            }
+            case op::RENDER_SCALE_END:
+                renderScaleEnd();
+                break;
             case op::PRESENT:
                 present();
                 {

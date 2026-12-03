@@ -11,6 +11,8 @@
     "client.ClientPlayerInteractionManagerMixin",
     "client.CrashReportMixin",
     "client.GameRendererMixin",
+    "client.ParticleCullMixin",
+    "client.FrustumAccessor",
     "client.GlQueryMixin",
     "client.LineWidthMixin",
     "client.MinecraftMixin",

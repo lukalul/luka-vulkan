@@ -17,5 +17,9 @@ class Astatine : PreLaunchEntrypoint {
         // luka: no window at all for replay renders: SDL's offscreen driver never shows anything
         if (Headless.enabled) DisplaySdl.instance().setWindowHint(SDL_HINT_VIDEO_DRIVER, "offscreen")
         DisplaySdl.instance().setSurface(VulkanSurface())
+        // luka: the client's Render Scale card hands the scale to the renderer (render/RenderScale)
+        System.setProperty(yt.ren.astatine.render.RenderScale.SUPPORTED, "true")
+        // luka: hcfopt's particle view culling (plain OpenGL) stands aside while this renderer culls particles by section
+        if (!"off".equals(System.getenv("ASTATINE_PARTICLE_CULL"), ignoreCase = true)) System.setProperty("luka.particleSectionCull", "true")
     }
 }

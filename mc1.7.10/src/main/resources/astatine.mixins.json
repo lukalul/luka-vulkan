@@ -7,6 +7,8 @@
   "plugin": "yt.ren.astatine.compat.AstatineMixinPlugin",
   "client": [
     "client.HeadlessDisplayMixin",
+    "client.ParticleCullMixin",
+    "client.FrustumAccessor",
     "client.ClientPlayerInteractionManagerMixin",
     "client.MinecraftScreenshotMixin",
     "client.ScreenshotMixin",

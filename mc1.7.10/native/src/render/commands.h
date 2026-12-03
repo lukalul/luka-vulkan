@@ -86,6 +86,8 @@ namespace at::op {
         IRIS_DRAW_STATE = 132,
         READBACK = 133,
         FRAMEBUFFER_COPY = 134, // luka: glBlitFramebuffer
+        RENDER_SCALE_BEGIN = 135, // luka: render scale (Renderer::renderScaleBegin)
+        RENDER_SCALE_END = 136,
     };
 
     constexpr u32 HEADER = 16;
@@ -155,6 +157,13 @@ namespace at::op {
         i32 destinationRect[4];
         u32 linear;
         u32 pad;
+    };
+
+    // luka: render scale; percent of the main picture's size, nearest = hard pixels when stretching it back
+    struct RenderScale {
+        u64 framebuffer;
+        u32 percent;
+        u32 nearest;
     };
 
     struct Flag {

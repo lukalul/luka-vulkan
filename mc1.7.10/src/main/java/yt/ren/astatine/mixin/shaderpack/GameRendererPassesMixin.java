@@ -22,6 +22,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.ModifyArg;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import yt.ren.astatine.compat.GLCompat;
+import yt.ren.astatine.render.RenderScale;
 import yt.ren.astatine.shaderpack.Shaderpacks;
 
 /**
@@ -106,6 +107,17 @@ public abstract class GameRendererPassesMixin {
 			int ticks = ((WorldRendererAccessor) this.minecraft.worldRenderer).astatine$ticks();
 			Shaderpacks.captureCamera(tickDelta, (ticks + tickDelta) * 0.03F);
 		}
+	}
+
+	// luka: render scale (render/RenderScale): the world pass draws the main framebuffer at a scaled size
+	@Inject(method = "renderWorld", at = @At("HEAD"))
+	private void astatine$beginRenderScale(float tickDelta, long renderTimeLimit, CallbackInfo callback) {
+		RenderScale.begin(this.minecraft.getRenderTarget());
+	}
+
+	@Inject(method = "renderWorld", at = @At("RETURN"))
+	private void astatine$endRenderScale(float tickDelta, long renderTimeLimit, CallbackInfo callback) {
+		RenderScale.end();
 	}
 
 	@Inject(method = "renderWorld", at = @At("RETURN"))
