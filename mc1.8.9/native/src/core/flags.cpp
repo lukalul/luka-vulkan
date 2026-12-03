@@ -13,8 +13,11 @@ namespace at::flags {
             auto env = [](const char *name) -> const char * { return std::getenv(name); };
             switch (id) {
                 case RASTER_CULL: {
+                    // off by default (2026-12-03): with the camera moving, the pass cost more than it saved (1.7.10 rig,
+                    // distance 12, camera turning: 2,289 FPS on vs 2,664 off; a Linux player lost ~2K FPS in 1.9.2).
+                    // ASTATINE_RASTER_CULL=on forces it, auto = the frame-time tuner.
                     const char *v = env("ASTATINE_RASTER_CULL");
-                    if (!v) return 1;
+                    if (!v) return 0;
                     if (std::strcmp(v, "off") == 0 || std::strcmp(v, "0") == 0) return 0;
                     if (std::strcmp(v, "auto") == 0 || std::strcmp(v, "2") == 0) return 2;
                     return 1;
