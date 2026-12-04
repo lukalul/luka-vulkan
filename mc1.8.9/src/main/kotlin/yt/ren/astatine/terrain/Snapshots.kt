@@ -36,6 +36,37 @@ object Snapshots {
     private const val SKY = 1
     private const val URGENT = 2
 
+    /**
+     * luka (2026-12-04, report DJZRHJNP): a section with no blocks, because its chunk is not loaded or the chunk has nothing
+     * at that height, has nothing to mesh. In a replay every section past the chunks the server sent is like that (most of
+     * the 67,600 sections at render distance 32), and each one used to copy its 27 neighbours into a snapshot and wait in
+     * the build queue like a real section.
+     */
+    fun isEmpty(world: ClientWorld, x: Int, y: Int, z: Int): Boolean {
+        if (y !in 0..15) return true
+        val chunk = world.getChunkAt(x, z)
+        return chunk.isEmpty || chunk.sections[y] == null
+    }
+
+    /**
+     * A snapshot for an empty section ([isEmpty]): no world data copied. With no centre section present the mesher makes an
+     * empty result, the same one a full [fill] would give for it.
+     */
+    fun fillEmpty(snapshot: Long, world: ClientWorld, x: Int, y: Int, z: Int, version: Int): WorldSlice {
+        val sky = !world.dimension.hasNoSky()
+        Memory.putInt(snapshot + SECTION_X, x)
+        Memory.putInt(snapshot + SECTION_Y, y)
+        Memory.putInt(snapshot + SECTION_Z, z)
+        Memory.putInt(snapshot + VERSION, version)
+        Memory.putInt(snapshot + FLAGS, if (sky) SKY else 0)
+        Memory.putLong(snapshot + SEQUENCE, 0L)
+        Memory.fill(snapshot + OVERRIDES, 4096, 0)
+        Memory.putInt(snapshot + PRESENT_MASK, 0)
+        Memory.putInt(snapshot + SKY_MASK, 0)
+        Memory.putInt(snapshot + LOADED_MASK, 0)
+        return WorldSlice(snapshot, x shl 4, y shl 4, z shl 4, arrayOfNulls<ByteArray>(9), HashMap(), world.generatorType, sky)
+    }
+
     fun fill(snapshot: Long, world: ClientWorld, x: Int, y: Int, z: Int, version: Int, urgent: Boolean = false): WorldSlice {
         val sky = !world.dimension.hasNoSky()
         Memory.putInt(snapshot + SECTION_X, x)

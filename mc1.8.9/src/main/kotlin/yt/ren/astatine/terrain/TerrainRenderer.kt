@@ -30,6 +30,9 @@ object TerrainRenderer {
     private const val MIN_BUDGET_NANOS = 50_000L
     private const val MAX_BUDGET_NANOS = 2_000_000L
     private const val SCHEDULE_ENTRIES = 256
+    /** luka: time and passes a frame may spend finishing empty sections (see schedule). */
+    private const val EMPTY_NANOS = 1_000_000L
+    private const val EMPTY_ROUNDS = 64
     private const val TRANSLUCENT_SORTS = 15
 
     @Volatile
@@ -279,32 +282,58 @@ object TerrainRenderer {
             if (paceTokens < 1.0) return
         }
         val affordable = (budgetNanos() / snapshotNanos).toInt().coerceAtLeast(1)
-        val wanted = minOf(maxOf(room, 2), affordable).coerceAtMost(SCHEDULE_ENTRIES)
-        val count = Native.terrainSchedule(scheduled, if (level > 0) minOf(wanted, paceTokens.toInt()) else wanted)
-        if (level > 0) paceTokens -= count
+        // luka (2026-12-04, report DJZRHJNP: a replay render at render distance 32 on Linux was killed for memory, exit 137):
+        // at least 2 a frame keeps sections coming while the builders are busy, but at thousands of frames a second (a
+        // replay render waiting for its terrain draws frames with nothing in them) that queued thousands of builds, each
+        // holding a 430 KB native snapshot, outside Java's heap limit and never given back. Past twice the normal room,
+        // nothing more is queued until the builders catch up.
+        val floor = if (inFlight.get() < maxInFlight * 2) 2 else 0
+        val wanted = minOf(maxOf(room, floor), affordable).coerceAtMost(SCHEDULE_ENTRIES)
+        if (wanted <= 0) return
         var urgent = false
         val deadline = System.nanoTime() + budgetNanos()
-        for (i in 0 until count) {
-            val at = scheduled + i * 20L
-            val x = Memory.getInt(at)
-            val y = Memory.getInt(at + 4)
-            val z = Memory.getInt(at + 8)
-            val version = Memory.getInt(at + 12)
-            val now = Memory.getInt(at + 16) != 0
-            val started = System.nanoTime()
-            if (!now && i > 0 && started >= deadline) {
-                Native.terrainAbort(x, y, z, version)
-                continue
+        // empty sections (Snapshots.isEmpty) are finished on the spot and give their slot back, so a frame keeps taking
+        // sections while they are empty: a replay render at render distance 32 is mostly empty sections, which used to
+        // trickle in at 2 a frame
+        val emptyDeadline = System.nanoTime() + maxOf(budgetNanos(), EMPTY_NANOS)
+        var slots = wanted
+        var rounds = 0
+        while (slots > 0) {
+            val count = Native.terrainSchedule(scheduled, if (level > 0) minOf(slots, paceTokens.toInt()) else slots)
+            if (count == 0) break
+            var empty = 0
+            for (i in 0 until count) {
+                val at = scheduled + i * 20L
+                val x = Memory.getInt(at)
+                val y = Memory.getInt(at + 4)
+                val z = Memory.getInt(at + 8)
+                val version = Memory.getInt(at + 12)
+                val now = Memory.getInt(at + 16) != 0
+                if (Snapshots.isEmpty(world, x, y, z)) {
+                    // nothing to copy or mesh: finished here, no snapshot copy, no place in the build queue
+                    runNow(SectionBuild(x, y, z, version, generation, Snapshots.fillEmpty(Native.terrainSnapshot(), world, x, y, z, version)))
+                    urgent = true
+                    empty++
+                    continue
+                }
+                val started = System.nanoTime()
+                if (!now && (i > 0 || rounds > 0) && started >= deadline) {
+                    Native.terrainAbort(x, y, z, version)
+                    continue
+                }
+                val snapshot = Native.terrainSnapshot()
+                val build = SectionBuild(x, y, z, version, generation, Snapshots.fill(snapshot, world, x, y, z, version))
+                snapshotNanos += ((System.nanoTime() - started) - snapshotNanos) * 0.1
+                if (now) {
+                    runNow(build)
+                    urgent = true
+                } else {
+                    submit(build)
+                }
             }
-            val snapshot = Native.terrainSnapshot()
-            val build = SectionBuild(x, y, z, version, generation, Snapshots.fill(snapshot, world, x, y, z, version))
-            snapshotNanos += ((System.nanoTime() - started) - snapshotNanos) * 0.1
-            if (now) {
-                runNow(build)
-                urgent = true
-            } else {
-                submit(build)
-            }
+            if (level > 0) paceTokens -= count - empty
+            slots = empty
+            if (++rounds >= EMPTY_ROUNDS || System.nanoTime() >= emptyDeadline) break
         }
         if (urgent) accept()
     }
