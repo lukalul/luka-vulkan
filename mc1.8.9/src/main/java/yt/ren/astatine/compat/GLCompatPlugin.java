@@ -11,6 +11,7 @@ import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.InsnList;
 import org.objectweb.asm.tree.InsnNode;
+import org.objectweb.asm.tree.LdcInsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 import org.objectweb.asm.tree.VarInsnNode;
@@ -46,11 +47,11 @@ public final class GLCompatPlugin implements IMixinConfigPlugin {
 		for (MethodNode method : targetClass.methods) {
 			if ((method.access & Opcodes.ACC_STATIC) == 0) continue;
 			if (!method.name.startsWith("gl") && !method.name.startsWith("ngl")) continue;
-			rewrite(method);
+			rewrite(targetClassName, method);
 		}
 	}
 
-	private void rewrite(MethodNode method) {
+	private void rewrite(String owner, MethodNode method) {
 		method.access &= ~Opcodes.ACC_NATIVE;
 		method.instructions = new InsnList();
 		if (method.tryCatchBlocks != null) method.tryCatchBlocks.clear();
@@ -67,6 +68,11 @@ public final class GLCompatPlugin implements IMixinConfigPlugin {
 			}
 			method.instructions.add(new MethodInsnNode(Opcodes.INVOKESTATIC, COMPAT, method.name, method.desc, false));
 		} else {
+			// luka (2026-12-04): name the dropped call in the log the first time it happens (GLUnsupported), so a player's
+			// log shows what a mod (Loam's overlay) needed from OpenGL that this renderer leaves out
+			String simple = owner.substring(owner.lastIndexOf('.') + 1);
+			method.instructions.add(new LdcInsnNode(simple + "." + method.name + method.desc));
+			method.instructions.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "yt/ren/astatine/compat/GLUnsupported", "hit", "(Ljava/lang/String;)V", false));
 			switch (returnType.getSort()) {
 				case Type.VOID:
 					break;
