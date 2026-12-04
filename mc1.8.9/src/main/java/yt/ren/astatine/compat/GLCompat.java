@@ -216,6 +216,7 @@ public final class GLCompat {
 	}
 
 	public static void glBindTexture(int target, int name) {
+		TextureNames.ensure(name); // luka: a name with no texture yet gets one, as OpenGL does on first bind
 		GL.bindTexture(TextureNames.handle(name));
 	}
 
@@ -838,7 +839,8 @@ public final class GLCompat {
 	public static void adoptFramebufferTexture(int name, long framebuffer) {
 		long texture = Native.framebufferTexture(framebuffer);
 		if (texture == 0L) return;
-		if (TextureNames.has(name) && TextureNames.handle(name) != texture && !TEXTURES.containsKey(name)) {
+		// (a placeholder made on first bind is freed by TextureNames.put below, not here: freed once)
+		if (TextureNames.has(name) && TextureNames.handle(name) != texture && !TEXTURES.containsKey(name) && !TextureNames.madeOnBind(name)) {
 			Native.textureDetach(TextureNames.handle(name));
 		}
 		TextureNames.put(name, texture);

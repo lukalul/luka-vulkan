@@ -104,11 +104,13 @@ public abstract class GlStateManagerMixin {
 
 	@Redirect(method = "deleteTextures", at = @At(value = "INVOKE", target = "Lorg/lwjgl/opengl/GL11;glDeleteTextures(I)V"))
 	private static void astatine$deleteTextures(int name) {
+		yt.ren.astatine.compat.TextureNames.deleted(name);
 	}
 
 	@Redirect(method = "bindTexture", at = @At(value = "INVOKE", target = "Lorg/lwjgl/opengl/GL11;glBindTexture(II)V"))
 	private static void astatine$bindTexture(int target, int name) {
 		if (name != TextureBinding.OBJECT) {
+			yt.ren.astatine.compat.TextureNames.ensure(name);
 			GL.bindTexture(yt.ren.astatine.compat.TextureNames.handle(name));
 		}
 	}
