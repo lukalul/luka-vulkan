@@ -125,8 +125,8 @@ final class CustomProgram {
 	}
 
 	static Translation translate(String vertexSource, String fragmentSource) throws LinkException {
-		String vertex = clean(vertexSource);
-		String fragment = clean(fragmentSource);
+		String vertex = renameSamplerParameters(clean(vertexSource));
+		String fragment = renameSamplerParameters(clean(fragmentSource));
 		List<Declaration> vertexDeclarations = declarations(vertex);
 		List<Declaration> fragmentDeclarations = declarations(fragment);
 
@@ -187,6 +187,50 @@ final class CustomProgram {
 		result.vertex = emit(vertex, vertexDeclarations, uniforms, varyingLocations, true);
 		result.fragment = emit(fragment, fragmentDeclarations, uniforms, varyingLocations, false);
 		return result;
+	}
+
+	private static final Pattern FUNCTION_HEADER = Pattern.compile("\\b\\w+\\s+\\w+\\s*\\(([^()]*)\\)\\s*([{;])");
+	private static final Pattern SAMPLER_PARAMETER = Pattern.compile("\\b(sampler\\w*)\\s+(\\w+)");
+
+	/**
+	 * luka (2026-12-04, the Loam overlay's text font drew as plain boxes): a function may take a texture as a parameter
+	 * ({@code float sdf(sampler2D msdf, vec2 p)}), often named like the uniform it is called with. Sampler uniforms
+	 * become a {@code #define} of their name, which also rewrote such a parameter into an array element and glslang
+	 * refused the whole program. Those parameters are renamed to {@code at_p_<name>} in the header and the function body.
+	 */
+	static String renameSamplerParameters(String source) {
+		StringBuilder out = new StringBuilder(source.length() + 32);
+		Matcher header = FUNCTION_HEADER.matcher(source);
+		int copied = 0;
+		while (header.find(copied)) {
+			String parameters = header.group(1);
+			if (!parameters.contains("sampler")) {
+				out.append(source, copied, header.end());
+				copied = header.end();
+				continue;
+			}
+			List<String> names = new ArrayList<>();
+			Matcher parameter = SAMPLER_PARAMETER.matcher(parameters);
+			while (parameter.find()) names.add(parameter.group(2));
+			// the function's text: its header, and its body up to the matching brace when it has one
+			int end = header.end();
+			if (header.group(2).equals("{")) {
+				int depth = 1;
+				while (end < source.length() && depth > 0) {
+					char c = source.charAt(end++);
+					if (c == '{') depth++;
+					else if (c == '}') depth--;
+				}
+			}
+			String function = source.substring(header.start(), end);
+			for (String name : names) {
+				function = function.replaceAll("\\b" + Pattern.quote(name) + "\\b", Matcher.quoteReplacement("at_p_" + name));
+			}
+			out.append(source, copied, header.start()).append(function);
+			copied = end;
+		}
+		out.append(source, copied, source.length());
+		return out.toString();
 	}
 
 	private static boolean isVarying(Declaration declaration, boolean vertexStage) {

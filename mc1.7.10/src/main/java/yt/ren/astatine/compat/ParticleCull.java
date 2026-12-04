@@ -36,6 +36,16 @@ public final class ParticleCull {
 	private ParticleCull() {
 	}
 
+	/**
+	 * luka (2026-12-04, a player's replays showed no particles, report GYULWZNL): SubFrame's replay viewer and renders draw
+	 * from their own camera, so this frame's view planes and visible sections do not match it. No culling while any
+	 * SubFrame screen is open (the viewer, its menus and the render all run under one).
+	 */
+	private static boolean inReplay() {
+		Object screen = net.minecraft.client.Minecraft.getInstance().screen;
+		return screen != null && screen.getClass().getName().startsWith("dev.subframe.");
+	}
+
 	/** Start of a particle pass. */
 	public static void begin() {
 		passStart = System.nanoTime();
@@ -43,7 +53,7 @@ public final class ParticleCull {
 		sectionsReady = false;
 		planes = null;
 		lastX = Integer.MIN_VALUE;
-		if (!RigFlags.PARTICLE_CULL) return;
+		if (!RigFlags.PARTICLE_CULL || inReplay()) return;
 		FrustumData frustum = FrustumAccessor.astatine$current();
 		if (frustum != null && frustum.frustum != null && frustum.frustum.length >= 6) planes = frustum.frustum;
 		active = true;
