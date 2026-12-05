@@ -63,7 +63,7 @@ internal object CtmPacks {
     }
 
     private fun readZip(file: File, rules: MutableMap<String, ByteArray>, images: MutableSet<String>) {
-        ZipFile(file).use { zip ->
+        PackZips.open(file).use { zip ->
             val names = ArrayList<String>()
             val entries = zip.entries()
             while (entries.hasMoreElements()) {

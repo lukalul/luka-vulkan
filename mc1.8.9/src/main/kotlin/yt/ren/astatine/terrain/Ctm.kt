@@ -428,7 +428,7 @@ object Ctm {
     }
 
     private fun scanZip(file: File, into: MutableSet<String>) {
-        ZipFile(file).use { zip ->
+        PackZips.open(file).use { zip ->
             val entries = zip.entries()
             while (entries.hasMoreElements()) {
                 val entry = entries.nextElement()
