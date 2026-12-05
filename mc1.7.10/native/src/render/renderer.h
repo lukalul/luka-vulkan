@@ -467,6 +467,12 @@ namespace at {
         // luka: a frame further in flight is a frame of extra delay when the GPU is the slow side. While frames take
         // longer than this, only two are allowed in flight (the frame two back is waited for).
         static constexpr u64 LOW_DELAY_NANOS = 1'000'000;
+        // luka (2026-12-05): below this frame time a frame whose window image is not free yet is drawn but not shown
+        // (Swapchain::acquireOrDefer); the next frame, at most this much later and newer, is shown instead
+        static constexpr u64 PRESENT_DEFER_NANOS = 1'000'000;
+        // and never once nothing was shown for this long: then the frame waits for its image, as before
+        static constexpr u64 MAX_UNSHOWN_NANOS = 2'000'000;
+        u64 lastShown = 0;
         u64 lastFrameEnd = 0;
         u64 frameNanos = 0;
         bool recording = false;

@@ -95,6 +95,7 @@ namespace at {
         frameCounter++;
         imageIndex = -1;
         waited = false;
+        deferred = false;
         startedThisFrame = false;
         written = false;
         if (valid && !sizeMatches()) valid = false;
@@ -105,9 +106,21 @@ namespace at {
         // luka diagnostic: ASTATINE_PRESENT_EVERY=N shows only every Nth frame, to measure what presenting costs
         const int presentEvery = std::max(1, flags::get(flags::PRESENT_EVERY)); // live (core/flags.h)
         if (presentEvery > 1 && frameCounter % presentEvery != 0) return false;
+        // luka: once a frame is not shown (no window image free yet, Swapchain::acquireOrDefer), nothing else in it may
+        // draw into the window: a later image would show only what came after
+        if (deferred) return false;
         for (int attempt = 0; attempt < 2; attempt++) {
             if (!valid && !recreate()) return false;
-            if (int index = presenter.acquire(acquireSemaphore); index >= 0) {
+            bool notReady = false;
+            int index = flags::get(flags::PRESENT_DEFER)
+                            ? presenter.acquireOrDefer(acquireSemaphore, mayDefer, notReady)
+                            : presenter.acquire(acquireSemaphore);
+            if (notReady) notReadyFrames++;
+            if (index == Presenter::NOT_READY) {
+                deferred = true;
+                return false;
+            }
+            if (index >= 0) {
                 imageIndex = index;
                 return true;
             }

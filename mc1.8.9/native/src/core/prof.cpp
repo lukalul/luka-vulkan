@@ -16,6 +16,17 @@ namespace at::prof {
     bool enabled = readEnabled();
     std::uint64_t total[COUNT];
     std::uint64_t calls[COUNT];
+    std::uint64_t presentGapMax = 0;
+    std::uint64_t presents = 0;
+    static std::uint64_t lastPresent = 0;
+
+    void presented() {
+        if (!enabled) return;
+        std::uint64_t t = now();
+        if (lastPresent && t - lastPresent > presentGapMax) presentGapMax = t - lastPresent;
+        lastPresent = t;
+        presents++;
+    }
 
     static const char *nativeName(int code) {
         static const char *names[] = {"DRAW", "DRAW_MESH", "TEXTURE_ALLOCATE", "TEXTURE_UPLOAD", "TEXTURE_DETACH",
@@ -71,6 +82,11 @@ namespace at::prof {
                                                 "draw.prepare", "draw.walk", "draw.order", "draw.emit", "draw.bind", "draw.alloc",
                                                 "draw.record", "n.list", "n.visible", "n.ordered", "n.drawn", "n.ranges", "n.verts"};
         for (int index = 0; index < PART_KINDS; index++) add(parts[index], PART + index);
+        std::snprintf(part, sizeof(part), " | shown=%.0f/s shownGapMax=%.0fus", static_cast<double>(presents) * 1000.0 / span,
+                      static_cast<double>(presentGapMax) / 1e3);
+        line += part;
+        presents = 0;
+        presentGapMax = 0;
         log::info("[prof] %s", line.c_str());
         std::memset(total, 0, sizeof(total));
         std::memset(calls, 0, sizeof(calls));

@@ -34,6 +34,10 @@ namespace at::prof {
                       N_LIST = 12, N_VISIBLE = 13, N_ORDERED = 14, N_DRAWN = 15, N_RANGES = 16, N_VERTS = 17, PART_KINDS = 18 };
 
     extern bool enabled;
+    // luka: longest time between two shown frames in the window being logged, and shown frames in it (presented())
+    extern std::uint64_t presentGapMax;
+    extern std::uint64_t presents;
+    void presented();
     extern std::uint64_t total[COUNT];
     extern std::uint64_t calls[COUNT];
 

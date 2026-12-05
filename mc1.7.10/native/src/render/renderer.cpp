@@ -359,6 +359,13 @@ namespace at {
         // More than one full-window copy in a frame means the pictures are layered: keep copying then
         if (frameBlits != 1) next = nullptr;
         frameBlits = 0;
+        // luka: the screen is not giving window images back as fast as frames come: copy instead of drawing straight
+        // into the window for a while, so frames can go unshown (SurfaceTarget::mayDefer) without losing their world
+        if (surface->notReadyFrames) {
+            surface->notReadyFrames = 0;
+            if (frameNanos && frameNanos < PRESENT_DEFER_NANOS && flags::get(flags::PRESENT_DEFER))
+                directHold = std::max(directHold, 240u);
+        }
         if (directHold) {
             directHold--;
             next = nullptr;
@@ -1113,6 +1120,8 @@ namespace at {
         if (acquired) {
             prof::Scope timed(prof::QUEUE_PRESENT);
             surface->present();
+            prof::presented();
+            lastShown = prof::now();
         }
         surface->endFrame();
         updateDirect();
@@ -1189,6 +1198,9 @@ namespace at {
         setup = frame->setup;
         main = frame->main;
         surface->acquireSemaphore = frame->imageAvailable;
+        // never while drawing straight into the window: the world would already be in the image that is not shown
+        surface->mayDefer = frameNanos && frameNanos < PRESENT_DEFER_NANOS && !direct &&
+                            prof::now() - lastShown < MAX_UNSHOWN_NANOS;
         VkCommandBufferBeginInfo info{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         check(vkBeginCommandBuffer(setup, &info), "vkBeginCommandBuffer");

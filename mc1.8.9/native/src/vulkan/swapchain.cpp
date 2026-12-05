@@ -11,14 +11,19 @@ namespace at {
     Swapchain::Swapchain(const Device &device, VkSurfaceKHR surface) : device(device), surface(surface) {
         format = chooseFormat();
         layout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+        VkFenceCreateInfo fenceInfo{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+        check(vkCreateFence(device.handle, &fenceInfo, nullptr, &acquireFence), "vkCreateFence");
     }
 
     Swapchain::~Swapchain() {
+        releaseHeld();
+        if (acquireFence) vkDestroyFence(device.handle, acquireFence, nullptr);
         destroyViews();
         if (handle) vkDestroySwapchainKHR(device.handle, handle, nullptr);
     }
 
     bool Swapchain::create(u32 requestedWidth, u32 requestedHeight, bool vsync) {
+        releaseHeld(); // an image kept from the old swapchain is not used any more
         VkSurfaceCapabilitiesKHR capabilities;
         check(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(device.physical, surface, &capabilities),
               "vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
@@ -65,6 +70,7 @@ namespace at {
         info.preTransform = capabilities.currentTransform;
         info.compositeAlpha = compositeAlpha;
         info.presentMode = choosePresentMode(vsync);
+        fifo = info.presentMode == VK_PRESENT_MODE_FIFO_KHR;
         // luka: VkSurfaceFullScreenExclusiveInfoEXT with DISALLOWED (declared here: the Win32 Vulkan header is not used)
         struct FullScreenExclusiveInfo {
             VkStructureType sType;
@@ -104,6 +110,10 @@ namespace at {
     }
 
     int Swapchain::acquire(VkSemaphore semaphore) {
+        if (held >= 0) { // kept by acquireOrDefer before the old path was switched back on: use it up first
+            bool notReady = false;
+            return acquireOrDefer(semaphore, false, notReady);
+        }
         available = semaphore;
         uint32_t index = 0;
         // luka: bounded like the fence waits (waitFence): a window image that never comes back is logged and handled
@@ -120,8 +130,66 @@ namespace at {
         throw VulkanError(result, "vkAcquireNextImageKHR");
     }
 
+    /*
+     * luka (2026-12-05, players: ~4-7k FPS on Windows, ~10x that on Linux). On Windows (NVIDIA, a window, IMMEDIATE)
+     * the screen gives a window image back ~190 us after it was shown, and every frame's copy into the window waited
+     * for that on the GPU: the frame rate could not pass ~5,000 whatever was drawn (rig, sky view: 4,200 FPS, GPU
+     * "busy" 220 us of which 190 was that wait; showing every 8th frame: 11,500). Linux's compositors hand images
+     * back at once. So the image is now asked for with a fence, and while frames are fast (the caller's mayDefer) a
+     * frame whose image is not free yet is drawn but not shown: the image is kept for the next frame, which is newer.
+     * What reaches the screen is always the newest finished frame, as with MAILBOX; nothing waits longer than before.
+     * VSync (FIFO) keeps the old path, where waiting for the image is the pacing. ASTATINE_PRESENT_DEFER=0 (live flag
+     * PRESENT_DEFER, SurfaceTarget::acquire) = the old path.
+     */
+    int Swapchain::acquireOrDefer(VkSemaphore semaphore, bool mayDefer, bool &notReady) {
+        notReady = false;
+        if (fifo && held < 0) return acquire(semaphore);
+        if (held < 0) {
+            uint32_t index = 0;
+            const u64 limit = gpuWaitLimitNanos();
+            VkResult result = vkAcquireNextImageKHR(device.handle, handle, limit ? limit : ~0ull, VK_NULL_HANDLE,
+                                                    acquireFence, &index);
+            if (result == VK_TIMEOUT || result == VK_NOT_READY) {
+                log::error("No window image became free within %llu ms (vkAcquireNextImageKHR); recreating the swapchain",
+                           static_cast<unsigned long long>(limit / 1000000ull));
+                return -1;
+            }
+            if (result == VK_ERROR_OUT_OF_DATE_KHR) return -1;
+            if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR) throw VulkanError(result, "vkAcquireNextImageKHR");
+            held = static_cast<int>(index);
+        }
+        VkResult status = vkGetFenceStatus(device.handle, acquireFence);
+        if (status == VK_NOT_READY) {
+            notReady = true;
+            if (mayDefer) return NOT_READY;
+            waitFence(device, acquireFence, "a window image");
+        } else if (status != VK_SUCCESS) {
+            check(status, "vkGetFenceStatus");
+        }
+        check(vkResetFences(device.handle, 1, &acquireFence), "vkResetFences");
+        available = VK_NULL_HANDLE; // the image is free already: the frame has nothing to wait for
+        int index = held;
+        held = -1;
+        return index;
+    }
+
+    void Swapchain::releaseHeld() {
+        if (held < 0) return;
+        held = -1;
+        // A kept image from a swapchain being replaced (resize, minimise): its fence should come soon. If a driver
+        // never signals it, the fence is left alone (a fence with a signal still due must not be reset or destroyed)
+        // and a new one is made, instead of the game stopping at the hang check.
+        if (vkWaitForFences(device.handle, 1, &acquireFence, VK_TRUE, 500'000'000ull) == VK_SUCCESS) {
+            vkResetFences(device.handle, 1, &acquireFence);
+            return;
+        }
+        log::warn("A kept window image was not given back within 500 ms; using a new fence");
+        VkFenceCreateInfo fenceInfo{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+        check(vkCreateFence(device.handle, &fenceInfo, nullptr, &acquireFence), "vkCreateFence");
+    }
+
     void Swapchain::sync(SubmitSync &sync, VkCommandBuffer, u32 index, bool first, bool presenting) {
-        if (first)
+        if (first && available)
             sync.wait(available, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT);
         if (presenting) sync.signal(renderFinished[index]);
     }

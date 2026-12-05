@@ -39,6 +39,16 @@ namespace at {
 
         virtual int acquire(VkSemaphore available) = 0;
 
+        // luka (2026-12-05): like acquire, but when mayDefer is set and the window has no image free yet, returns
+        // NOT_READY at once instead of making the frame wait (the caller then does not show that frame). Presenters
+        // that cannot tell just acquire. notReady says whether the image was not free yet (deferred or waited for).
+        static constexpr int NOT_READY = -2;
+
+        virtual int acquireOrDefer(VkSemaphore available, bool mayDefer, bool &notReady) {
+            notReady = false;
+            return acquire(available);
+        }
+
         virtual void sync(SubmitSync &sync, VkCommandBuffer commands, u32 index, bool first, bool presenting) = 0;
 
         virtual bool present(u32 index) = 0;

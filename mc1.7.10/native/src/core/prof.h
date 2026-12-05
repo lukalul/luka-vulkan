@@ -34,6 +34,10 @@ namespace at::prof {
                       ZONE_TERRAIN_CUTOUT = 6, ZONE_TERRAIN_TRANSLUCENT = 7, ZONE_KINDS = 8 };
 
     extern bool enabled;
+    // luka: longest time between two shown frames in the window being logged, and shown frames in it (presented())
+    extern std::uint64_t presentGapMax;
+    extern std::uint64_t presents;
+    void presented();
     extern std::uint64_t total[COUNT];
     extern std::uint64_t calls[COUNT];
 

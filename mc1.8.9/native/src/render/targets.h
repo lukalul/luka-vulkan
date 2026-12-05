@@ -122,6 +122,11 @@ namespace at {
         void *beforeAcquireOwner = nullptr;
         bool waited = false;
         VkSemaphore acquireSemaphore = VK_NULL_HANDLE;
+        // luka: whether a frame whose window image is not free yet may go unshown (set per frame by the renderer)
+        bool mayDefer = false;
+        // frames whose window image was not free yet when asked for (the renderer reads and clears it)
+        u32 notReadyFrames = 0;
+        [[nodiscard]] bool deferredThisFrame() const { return deferred; }
 
     private:
         bool acquire();
@@ -141,6 +146,7 @@ namespace at {
         std::unique_ptr<GpuImage> depth;
         bool valid = false;
         bool startedThisFrame = false;
+        bool deferred = false;
         bool written = false;
         bool vsync = true;
         u32 frameCounter = 0; // luka diagnostic

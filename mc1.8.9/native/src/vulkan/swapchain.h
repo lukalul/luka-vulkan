@@ -19,6 +19,8 @@ namespace at {
 
         int acquire(VkSemaphore available) override;
 
+        int acquireOrDefer(VkSemaphore available, bool mayDefer, bool &notReady) override;
+
         void sync(SubmitSync &sync, VkCommandBuffer commands, u32 index, bool first, bool presenting) override;
 
         bool present(u32 index) override;
@@ -34,9 +36,15 @@ namespace at {
 
         void destroyViews();
 
+        void releaseHeld();
+
         const Device &device;
         VkSurfaceKHR surface;
         VkSemaphore available = VK_NULL_HANDLE;
         std::vector<VkSemaphore> renderFinished;
+        // luka: window image acquired with a fence (acquireOrDefer) and not used yet; -1 = none
+        VkFence acquireFence = VK_NULL_HANDLE;
+        int held = -1;
+        bool fifo = true;
     };
 } // namespace at

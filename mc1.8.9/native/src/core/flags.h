@@ -16,6 +16,7 @@ namespace at::flags {
         DIRECT,           // ASTATINE_DIRECT: 1 = draw straight into the window when possible (default)
         NEAR_FIRST,       // ASTATINE_ORDER: 1 = solid sections nearest first (default), 0 = buffer order ("buffer")
         PRESENT_EVERY,    // ASTATINE_PRESENT_EVERY: diagnostic, show only every Nth frame (default 1)
+        PRESENT_DEFER,    // ASTATINE_PRESENT_DEFER: 1 = a fast frame whose window image is not free yet is not shown (default)
         COUNT
     };
 

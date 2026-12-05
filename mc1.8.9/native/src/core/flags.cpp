@@ -7,7 +7,7 @@
 
 namespace at::flags {
     namespace {
-        const char *const NAMES[COUNT] = {"RASTER_CULL", "RASTER_BUDGET_US", "SPLIT", "DIRECT", "NEAR_FIRST", "PRESENT_EVERY"};
+        const char *const NAMES[COUNT] = {"RASTER_CULL", "RASTER_BUDGET_US", "SPLIT", "DIRECT", "NEAR_FIRST", "PRESENT_EVERY", "PRESENT_DEFER"};
 
         int initial(Id id) {
             auto env = [](const char *name) -> const char * { return std::getenv(name); };
@@ -41,6 +41,10 @@ namespace at::flags {
                 case PRESENT_EVERY: {
                     const char *v = env("ASTATINE_PRESENT_EVERY");
                     return v ? std::max(std::atoi(v), 1) : 1;
+                }
+                case PRESENT_DEFER: {
+                    const char *v = env("ASTATINE_PRESENT_DEFER");
+                    return v && std::strcmp(v, "0") == 0 ? 0 : 1;
                 }
                 default: return 0;
             }
