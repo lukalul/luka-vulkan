@@ -144,9 +144,20 @@ namespace at {
         check(vkCreateImage(device.handle, &info, nullptr, &handle), "vkCreateImage");
         VkMemoryRequirements requirements;
         vkGetImageMemoryRequirements(device.handle, handle, &requirements);
-        allocation = allocator.allocate(requirements, 0, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, false);
-        check(vkBindImageMemory(device.handle, handle, allocation.memory, allocation.offset), "vkBindImageMemory");
-        view = createView(levels);
+        try {
+            allocation = allocator.allocate(requirements, 0, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, false);
+        } catch (...) {
+            vkDestroyImage(device.handle, handle, nullptr); // luka: no leaked image when its memory cannot be had
+            throw;
+        }
+        try {
+            check(vkBindImageMemory(device.handle, handle, allocation.memory, allocation.offset), "vkBindImageMemory");
+            view = createView(levels);
+        } catch (...) {
+            vkDestroyImage(device.handle, handle, nullptr);
+            allocator.release(allocation);
+            throw;
+        }
     }
 
     GpuImage::~GpuImage() {

@@ -204,6 +204,11 @@ AT_EXPORT(jlong, presentedFrames)(JNIEnv *env, jclass) {
     return jvm::handled(env, [&]() -> jlong { return static_cast<jlong>(Renderer::get().presentedFrames()); });
 }
 
+// luka: how many pictures were skipped because the PC was out of memory (Motion Blur gives up when this goes up)
+AT_EXPORT(jint, skippedPictures)(JNIEnv *, jclass) {
+    return Renderer::ready() ? static_cast<jint>(Renderer::get().skippedPictures.load()) : 0;
+}
+
 AT_EXPORT(jint, framesInFlight)(JNIEnv *, jclass) {
     return static_cast<jint>(Renderer::FRAMES);
 }

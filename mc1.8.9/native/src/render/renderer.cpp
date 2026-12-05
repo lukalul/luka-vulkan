@@ -692,11 +692,29 @@ namespace at {
 
     void Renderer::allocateTexture(Texture *texture, u32 levels, u32 width, u32 height) {
         Context &context = *contextValue;
-        auto *image = new GpuImage(*context.device, *context.allocator, std::max(width, 1u), std::max(height, 1u),
-                                   std::max(levels, 1u),
-                                   VK_FORMAT_B8G8R8A8_UNORM, VK_IMAGE_ASPECT_COLOR_BIT,
-                                   VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
-                                   VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+        GpuImage *image;
+        try {
+            if (u64(width) * height >= 512u * 512u && flags::get(flags::FAIL_PICTURES) > 0) {
+                flags::values[flags::FAIL_PICTURES].fetch_sub(1);
+                throw VulkanError(VK_ERROR_OUT_OF_HOST_MEMORY, "vkCreateImage (rig test)");
+            }
+            image = new GpuImage(*context.device, *context.allocator, std::max(width, 1u), std::max(height, 1u),
+                                 std::max(levels, 1u),
+                                 VK_FORMAT_B8G8R8A8_UNORM, VK_IMAGE_ASPECT_COLOR_BIT,
+                                 VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                                 VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+        } catch (const VulkanError &error) {
+            // luka (2026-12-06, an 8 GB Intel UHD laptop closed when Motion Blur was turned on: vkCreateImage
+            // VkResult -1): a picture that cannot be made while the PC is out of memory is left empty and the game
+            // keeps running. Mods can see it through Native.skippedPictures() and give up their effect.
+            if (error.result != VK_ERROR_OUT_OF_HOST_MEMORY && error.result != VK_ERROR_OUT_OF_DEVICE_MEMORY) throw;
+            skippedPictures.fetch_add(1);
+            std::fprintf(stderr, "[luka-vulkan] out of memory, skipped a %ux%u picture (%s)\n", width, height, error.what());
+            std::fflush(stderr);
+            texture->detach();
+            state.texturesChanged();
+            return;
+        }
         texture->attach(image, false);
         state.texturesChanged();
     }

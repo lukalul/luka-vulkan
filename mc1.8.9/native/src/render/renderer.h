@@ -137,6 +137,9 @@ namespace at {
 
         void allocateTexture(Texture *texture, u32 levels, u32 width, u32 height);
 
+        /** luka: pictures that could not be made (the PC ran out of memory) and were skipped instead of crashing. */
+        std::atomic<u32> skippedPictures{0};
+
         void uploadTexture(Texture *texture, u32 level, i32 x, i32 y, u32 width, u32 height, const u8 *source,
                            u32 rowLength);
 

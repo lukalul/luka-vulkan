@@ -17,6 +17,7 @@ namespace at::flags {
         NEAR_FIRST,       // ASTATINE_ORDER: 1 = solid sections nearest first (default), 0 = buffer order ("buffer")
         PRESENT_EVERY,    // ASTATINE_PRESENT_EVERY: diagnostic, show only every Nth frame (default 1)
         PRESENT_DEFER,    // ASTATINE_PRESENT_DEFER: 1 = a fast frame whose window image is not free yet is not shown (default)
+        FAIL_PICTURES,    // rig test: the next N pictures of 512x512 or more made for mods fail as if the PC were out of memory
         COUNT
     };
 

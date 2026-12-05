@@ -77,6 +77,10 @@ object Native {
     @JvmStatic
     external fun presentedFrames(): Long
 
+    /** luka: pictures skipped because the PC was out of memory (Motion Blur reads this to give up). */
+    @JvmStatic
+    external fun skippedPictures(): Int
+
     @JvmStatic
     external fun framesInFlight(): Int
 
