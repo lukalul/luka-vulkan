@@ -76,15 +76,11 @@ public final class ShaderpackApi {
 	 * start of the next frame. Returns null on success or a short message for the player.
 	 */
 	/**
-	 * luka: why shader packs cannot be used on this system, or null. The Linux native library shipped with luka 1.8.0
-	 * was built before the shader pack fixes (it is built on another machine), so packs are off on Linux until it is
-	 * rebuilt; set -Dastatine.linuxShaders=true to try anyway.
+	 * luka: why shader packs cannot be used on this system, or null. Linux was blocked until 2.1.23 (the 1.8.0 Linux
+	 * library predated the shader pack fixes); the library has been rebuilt since and packs work there (owner checked
+	 * on CachyOS, 2026-12-06), so nothing is blocked now. Kept for luka's Shaders screen, which asks.
 	 */
 	public static String unsupportedHere() {
-		String os = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT);
-		if (os.contains("linux") && !Boolean.getBoolean("astatine.linuxShaders")) {
-			return "Shader packs are not available on Linux yet.";
-		}
 		return null;
 	}
 
