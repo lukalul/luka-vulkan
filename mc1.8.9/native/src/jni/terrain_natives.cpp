@@ -175,7 +175,7 @@ AT_EXPORT(jboolean, setFlag)(JNIEnv *env, jclass, jstring name, jint value) {
 }
 
 AT_EXPORT(jstring, describeFlags)(JNIEnv *env, jclass) {
-    return env->NewStringUTF(flags::describe().c_str());
+    return jvm::handled(env, [&] { return env->NewStringUTF(flags::describe().c_str()); });
 }
 
 AT_EXPORT(jint, terrainMeshDumpStatus)(JNIEnv *env, jclass) {
@@ -282,6 +282,8 @@ AT_EXPORT(void, terrainShadowViewEnd)(JNIEnv *env, jclass) {
 AT_EXPORT(jstring, terrainDebug)(JNIEnv *env
                                  ,
                                  jclass) {
-    std::string text = Renderer::get().terrain->debugText();
-    return env->NewStringUTF(text.c_str());
+    return jvm::handled(env, [&] {
+        std::string text = Renderer::get().terrain->debugText();
+        return env->NewStringUTF(text.c_str());
+    });
 }

@@ -398,7 +398,11 @@ public final class GLCompat {
 		int color;
 		int colorRenderbuffer; // luka: a renderbuffer as the colour attachment instead of a texture
 		boolean depth;
+		/** luka: the renderer could not make it (out of memory, too large); tried again once the attachments change. */
+		boolean failed;
 	}
+
+	private static boolean framebufferFailurePrinted;
 
 	// luka: renderbuffers are storage sizes; the renderer's framebuffer holds the image
 	private record Renderbuffer(int width, int height, int format) {
@@ -517,9 +521,26 @@ public final class GLCompat {
 		if (fbo.color != 0 && TEXTURES.containsKey(fbo.color)) TextureNames.remove(fbo.color);
 	}
 
-	/** Attachments are collected first and the renderer object is built once the framebuffer is complete. */
+	/**
+	 * Attachments are collected first and the renderer object is built once the framebuffer is complete. luka: when the
+	 * renderer cannot make it, the framebuffer stays incomplete (glCheckFramebufferStatus says so) instead of the error
+	 * ending the game; the renderer counts it in skippedPictures, so effects can fall back.
+	 */
 	private static void materialize(Fbo fbo) {
-		if (fbo == null || fbo.handle != 0L) return;
+		if (fbo == null || fbo.handle != 0L || fbo.failed) return;
+		try {
+			build(fbo);
+		} catch (IllegalStateException error) {
+			fbo.handle = 0L;
+			fbo.failed = true;
+			if (!framebufferFailurePrinted) {
+				framebufferFailurePrinted = true;
+				System.err.println("[luka-vulkan] a mod's framebuffer could not be made: " + error.getMessage());
+			}
+		}
+	}
+
+	private static void build(Fbo fbo) {
 		if (fbo.color == 0 && fbo.colorRenderbuffer != 0) {
 			Renderbuffer storage = RENDERBUFFERS.get(fbo.colorRenderbuffer);
 			if (storage == null || storage.width() <= 0) return;
@@ -532,11 +553,15 @@ public final class GLCompat {
 		if (fbo.color == 0) return;
 		Tex tex = TEXTURES.get(fbo.color);
 		if (tex == null || tex.width <= 0) return;
+		long placeholder = TextureNames.peek(fbo.color);
 		fbo.handle = tex.floating ? Native.framebufferCreateFloat(tex.width, tex.height) : Native.framebufferCreate(tex.width, tex.height, fbo.depth);
 		if (mainFramebuffer == 0L) mainFramebuffer = fbo.handle;
 		tex.ownedByFramebuffer = true;
 		long colorTexture = Native.framebufferTexture(fbo.handle);
 		TextureNames.put(fbo.color, colorTexture);
+		// luka: the picture glTexImage2D made for this name (a full-size image) is replaced by the framebuffer's own one:
+		// free it, or every framebuffer a mod makes keeps a second copy of its size for good (freeing twice is harmless)
+		if (placeholder != 0L && placeholder != colorTexture) Native.textureDetach(placeholder);
 		// the filter and wrap settings were made on the placeholder: without them the default mipmapped filter makes this texture incomplete
 		GL.bindTexture(colorTexture);
 		GL.textureParameter(0x2801, 0x2601); // GL_TEXTURE_MIN_FILTER = GL_LINEAR unless the mod chose otherwise below
@@ -592,12 +617,14 @@ public final class GLCompat {
 		if (fbo != null && attachment == 0x8CE0) { // GL_COLOR_ATTACHMENT0
 			fbo.color = texture;
 			fbo.colorRenderbuffer = 0;
+			fbo.failed = false;
 		}
 	}
 
 	public static void glFramebufferRenderbuffer(int target, int attachment, int renderbufferTarget, int renderbuffer) {
 		Fbo fbo = target == READ_FRAMEBUFFER ? readFbo : boundFbo;
 		if (fbo == null) return;
+		fbo.failed = false;
 		if (attachment == 0x8D00 || attachment == 0x821A) fbo.depth = true; // depth or depth-stencil
 		if (attachment == 0x8CE0) { // luka: a colour renderbuffer
 			fbo.colorRenderbuffer = renderbuffer;
@@ -626,6 +653,7 @@ public final class GLCompat {
 		Fbo fbo = target == READ_FRAMEBUFFER ? readFbo : boundFbo;
 		if (fbo != null) {
 			materialize(fbo);
+			if (fbo.failed) return 0x8CDD; // GL_FRAMEBUFFER_UNSUPPORTED: the renderer could not make it
 			if (fbo.handle != 0L) {
 				if (target == READ_FRAMEBUFFER) {
 					GL.bindReadFramebuffer(fbo.handle);

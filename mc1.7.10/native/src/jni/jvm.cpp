@@ -1,5 +1,6 @@
 #include "core/common.h"
 #include "jni/jvm.h"
+#include "core/crash.h"
 #include "core/log.h"
 
 #include <mutex>
@@ -70,5 +71,6 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *) {
     }
     env->ExceptionClear();
     errorClass = reinterpret_cast<jclass>(env->NewGlobalRef(env->FindClass("java/lang/IllegalStateException")));
+    at::crash::install();
     return JNI_VERSION_1_8;
 }

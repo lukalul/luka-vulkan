@@ -28,9 +28,16 @@ namespace at {
         vkGetBufferMemoryRequirements(device.handle, block.buffer, &requirements);
         VkMemoryAllocateInfo allocate{.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
         allocate.allocationSize = requirements.size;
-        allocate.memoryTypeIndex = device.memoryType(requirements.memoryTypeBits,
-                                                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
-                                                     VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        try {
+            allocate.memoryTypeIndex = device.memoryType(requirements.memoryTypeBits,
+                                                         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                                         VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        } catch (const Error &) {
+            // no memory type fits: the pool cannot grow (this also runs on the sort thread, where nothing may escape)
+            vkDestroyBuffer(device.handle, block.buffer, nullptr);
+            block = Block{};
+            return false;
+        }
         if (vkAllocateMemory(device.handle, &allocate, nullptr, &block.memory) != VK_SUCCESS) {
             vkDestroyBuffer(device.handle, block.buffer, nullptr);
             block = Block{};

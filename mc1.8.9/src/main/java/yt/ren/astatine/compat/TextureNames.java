@@ -63,6 +63,12 @@ public final class TextureNames {
 		return texture == null ? 0L : texture;
 	}
 
+	/** luka: like {@link #handle} but leaves {@link #current} alone. */
+	public static long peek(int name) {
+		Long texture = NAMES.get(name);
+		return texture == null ? 0L : texture;
+	}
+
 	public static int current() {
 		return current;
 	}

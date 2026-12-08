@@ -1,6 +1,8 @@
 #include "terrain/culling.h"
 
 #include <algorithm>
+#include <atomic>
+#include <cstdio>
 #include <cstdlib>
 
 #ifdef _WIN32
@@ -112,10 +114,19 @@ namespace at::terrain {
             u64 started = generation;
             running = true;
             guard.unlock();
-            cull(*input, *result);
+            bool culled = true;
+            try {
+                cull(*input, *result);
+            } catch (const std::exception &error) {
+                // out of memory while walking the graph: this round is dropped, the last result stays in use
+                culled = false;
+                static std::atomic<bool> printed{false};
+                if (!printed.exchange(true)) std::fprintf(stderr, "[luka-vulkan] culling failed: %s\n", error.what());
+            }
             guard.lock();
             running = false;
-            if (started == generation) done = std::move(result);
+            if (culled && started == generation) done = std::move(result);
+            else if (!culled) spare = std::move(result);
             finished.notify_all();
         }
     }

@@ -1,5 +1,6 @@
 #include "render/commands.h"
 
+#include "core/crash.h"
 #include "core/error.h"
 #include "core/prof.h"
 #include "render/geometry.h"
@@ -10,7 +11,9 @@
 #include "terrain/terrain.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
+#include <cstring>
 #include <cstdlib>
 #include <ctime>
 #include <filesystem>
@@ -39,6 +42,53 @@ namespace {
             std::fprintf(file, "---- luka Vulkan renderer crash ----\nRender thread failed: %s\n", what ? what : "?");
             std::fclose(file);
         }
+    }
+
+    const char *nativeName(at::u32 code) {
+        using namespace at;
+        switch (code) {
+            case op::DRAW: return "draw";
+            case op::DRAW_MESH: return "draw mesh";
+            case op::TEXTURE_ALLOCATE: return "texture allocate";
+            case op::TEXTURE_UPLOAD: return "texture upload";
+            case op::TEXTURE_DETACH: return "texture detach";
+            case op::COPY_FROM_TARGET: return "copy from target";
+            case op::FRAMEBUFFER_RELEASE: return "framebuffer release";
+            case op::FRAMEBUFFER_BLIT: return "framebuffer blit";
+            case op::PRESENT: return "present";
+            case op::TEXTURE_COMPANIONS: return "texture companions";
+            case op::READBACK: return "readback";
+            case op::FRAMEBUFFER_COPY: return "framebuffer copy";
+            case op::RENDER_SCALE_BEGIN: return "render scale begin";
+            case op::RENDER_SCALE_END: return "render scale end";
+            default: return "native command";
+        }
+    }
+
+    // Commands whose failure costs one picture or one effect: the command is skipped and the game goes on. Anything
+    // else (presenting, terrain, a submission) still ends the game with a report.
+    bool skippable(at::u32 code, const at::Error &error) {
+        using namespace at;
+        switch (code) {
+            case op::DRAW:
+            case op::DRAW_MESH:
+            case op::TEXTURE_ALLOCATE:
+            case op::TEXTURE_UPLOAD:
+            case op::TEXTURE_COMPANIONS:
+            case op::COPY_FROM_TARGET:
+            case op::FRAMEBUFFER_BLIT:
+            case op::FRAMEBUFFER_COPY:
+            case op::READBACK:
+                break;
+            default:
+                return false;
+        }
+        const char *what = error.what();
+        for (const char *broken: {"vkQueueSubmit", "vkBeginCommandBuffer", "vkEndCommandBuffer", "vkQueuePresent",
+                                  "vkWaitForFences", "vkResetFences"}) {
+            if (std::strncmp(what, broken, std::strlen(broken)) == 0) return false;
+        }
+        return true;
     }
 } // namespace
 
@@ -88,6 +138,7 @@ namespace at {
     }
 
     void Renderer::threadLoop() {
+        crash::threadStart("luka-render");
         while (true) {
             Chunk chunk;
             {
@@ -106,11 +157,14 @@ namespace at {
                 std::fprintf(stderr, "Render thread failed: %s\n", error.what());
                 std::fflush(stderr);
                 writeCrashNote(error.what());
+                std::string reason = std::string("render thread failed: ") + error.what();
+                crash::fatal(reason.c_str());
                 std::_Exit(1);
             } catch (...) {
                 std::fprintf(stderr, "Render thread failed: unknown native error\n");
                 std::fflush(stderr);
                 writeCrashNote("unknown native error");
+                crash::fatal("render thread failed: unknown native error");
                 std::_Exit(1);
             }
             {
@@ -240,6 +294,32 @@ namespace at {
 
     bool Renderer::canBlitSurface() const {
         return presenter && presenter->blitTarget.load(std::memory_order_relaxed);
+    }
+
+    void Renderer::runNative(u32 code, const u8 *data, u32 bytes) {
+        crash::opcode(code);
+        try {
+            executeNative(code, data, bytes);
+        } catch (const VulkanError &error) {
+            if (error.result == VK_ERROR_DEVICE_LOST || !skippable(code, error)) throw;
+            skipNative(code, error.what());
+        } catch (const Error &error) {
+            if (!skippable(code, error)) throw;
+            skipNative(code, error.what());
+        }
+        crash::opcode(0);
+    }
+
+    void Renderer::skipNative(u32 code, const char *reason) {
+        // a skipped copy or allocation leaves a picture empty: mods watching skippedPictures shrink or stop their effect
+        if (code != op::DRAW && code != op::DRAW_MESH) skippedPictures.fetch_add(1);
+        crash::note("skipped a command", code);
+        static std::atomic<u64> printed{0};
+        u64 bit = 1ull << ((code - op::FIRST_NATIVE) & 63);
+        if (!(printed.fetch_or(bit) & bit)) {
+            std::fprintf(stderr, "[luka-vulkan] skipped a %s command (shown once): %s\n", nativeName(code), reason);
+            std::fflush(stderr);
+        }
     }
 
     void Renderer::executeNative(u32 code, const u8 *data, u32 bytes) {
@@ -634,7 +714,7 @@ namespace at {
                 default:
                     if (code >= op::FIRST_NATIVE) {
                         u32 bytes = load<u32>(cursor + 4);
-                        executeNative(code, cursor + 8, bytes);
+                        runNative(code, cursor + 8, bytes);
                         slots = 1 + bytes / 4;
                         break;
                     }

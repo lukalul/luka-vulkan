@@ -1,6 +1,8 @@
 #include "core/flags.h"
 #include "terrain/terrain.h"
 
+#include <atomic>
+
 #include "core/error.h"
 #include "core/log.h"
 #include "core/prof.h"
@@ -102,36 +104,45 @@ namespace at::terrain {
                 job = std::move(sortJobs.front());
                 sortJobs.pop_front();
             }
-            const std::vector<float> &centroids = *job.centroids;
-            std::size_t quads = centroids.size() / 3;
-            order.resize(quads);
-            distances.resize(quads);
-            for (std::size_t i = 0; i < quads; i++) {
-                float dx = centroids[i * 3] - job.cameraX;
-                float dy = centroids[i * 3 + 1] - job.cameraY;
-                float dz = centroids[i * 3 + 2] - job.cameraZ;
-                distances[i] = dx * dx + dy * dy + dz * dz;
-                order[i] = static_cast<u32>(i);
-            }
-            std::stable_sort(order.begin(), order.end(), [](u32 a, u32 b) { return distances[a] > distances[b]; });
-            SortResult result{job.x, job.y, job.z, job.token, static_cast<u32>(quads * 6), {}};
-            StagingSpan span = staging->allocate(u64(quads) * 6 * sizeof(u32));
-            if (span.valid()) {
-                auto *indices = reinterpret_cast<u32 *>(span.address);
+            try {
+                const std::vector<float> &centroids = *job.centroids;
+                std::size_t quads = centroids.size() / 3;
+                order.resize(quads);
+                distances.resize(quads);
                 for (std::size_t i = 0; i < quads; i++) {
-                    u32 base = order[i] * 4;
-                    u32 *out = indices + i * 6;
-                    out[0] = base;
-                    out[1] = base + 1;
-                    out[2] = base + 2;
-                    out[3] = base;
-                    out[4] = base + 2;
-                    out[5] = base + 3;
+                    float dx = centroids[i * 3] - job.cameraX;
+                    float dy = centroids[i * 3 + 1] - job.cameraY;
+                    float dz = centroids[i * 3 + 2] - job.cameraZ;
+                    distances[i] = dx * dx + dy * dy + dz * dz;
+                    order[i] = static_cast<u32>(i);
                 }
-                result.indices = StagedData(staging.get(), span);
+                std::stable_sort(order.begin(), order.end(), [](u32 a, u32 b) { return distances[a] > distances[b]; });
+                SortResult result{job.x, job.y, job.z, job.token, static_cast<u32>(quads * 6), {}};
+                StagingSpan span = staging->allocate(u64(quads) * 6 * sizeof(u32));
+                if (span.valid()) {
+                    auto *indices = reinterpret_cast<u32 *>(span.address);
+                    for (std::size_t i = 0; i < quads; i++) {
+                        u32 base = order[i] * 4;
+                        u32 *out = indices + i * 6;
+                        out[0] = base;
+                        out[1] = base + 1;
+                        out[2] = base + 2;
+                        out[3] = base;
+                        out[4] = base + 2;
+                        out[5] = base + 3;
+                    }
+                    result.indices = StagedData(staging.get(), span);
+                }
+                std::lock_guard guard(sortLock);
+                sortResults.push_back(std::move(result));
+            } catch (const std::exception &error) {
+                // out of memory while sorting: the section keeps its last order
+                static std::atomic<bool> printed{false};
+                if (!printed.exchange(true)) log::warn("A translucent sort failed: %s", error.what());
+                std::lock_guard guard(sortLock);
+                sortResults.push_back(SortResult{job.x, job.y, job.z, job.token,
+                                                 static_cast<u32>(job.centroids->size() / 3 * 6), {}});
             }
-            std::lock_guard guard(sortLock);
-            sortResults.push_back(std::move(result));
         }
     }
 

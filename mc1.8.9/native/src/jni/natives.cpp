@@ -151,15 +151,15 @@ static jobjectArray strings(JNIEnv *env, const std::vector<std::string> &values)
 }
 
 AT_EXPORT(jobjectArray, vulkanInstanceExtensions)(JNIEnv *env, jclass) {
-    return strings(env, Renderer::vulkan().enabledExtensions);
+    return jvm::handled(env, [&] { return strings(env, Renderer::vulkan().enabledExtensions); });
 }
 
 AT_EXPORT(jobjectArray, vulkanDeviceFeatures)(JNIEnv *env, jclass) {
-    return strings(env, Renderer::get().context().device->enabledFeatures);
+    return jvm::handled(env, [&] { return strings(env, Renderer::get().context().device->enabledFeatures); });
 }
 
 AT_EXPORT(jobjectArray, vulkanDeviceExtensions)(JNIEnv *env, jclass) {
-    return strings(env, Renderer::get().context().device->enabledExtensions);
+    return jvm::handled(env, [&] { return strings(env, Renderer::get().context().device->enabledExtensions); });
 }
 
 AT_EXPORT(jlong, borrowCommands)(JNIEnv *env, jclass) {
@@ -300,10 +300,10 @@ AT_EXPORT(jlong, uploadMesh)(JNIEnv *env
     });
 }
 
-AT_EXPORT(jlong, textureCreate)(JNIEnv *
+AT_EXPORT(jlong, textureCreate)(JNIEnv *env
                                 ,
                                 jclass) {
-    return handle(new Texture());
+    return jvm::handled(env, [&] { return handle(new Texture()); });
 }
 
 AT_EXPORT(void, textureAllocate)(JNIEnv *env, jclass, jlong texture, jint width, jint height) {
@@ -362,22 +362,26 @@ AT_EXPORT(void, textureDetach)(JNIEnv *env, jclass, jlong texture) {
     });
 }
 
-AT_EXPORT(jint, textureWidth)(JNIEnv *
+AT_EXPORT(jint, textureWidth)(JNIEnv *env
                               ,
                               jclass,
                               jlong texture
 ) {
-    Renderer::get().waitIdle();
-    return static_cast<jint>(pointer<Texture>(texture)->width());
+    return jvm::handled(env, [&] {
+        Renderer::get().waitIdle();
+        return static_cast<jint>(pointer<Texture>(texture)->width());
+    });
 }
 
-AT_EXPORT(jint, textureHeight)(JNIEnv *
+AT_EXPORT(jint, textureHeight)(JNIEnv *env
                                ,
                                jclass,
                                jlong texture
 ) {
-    Renderer::get().waitIdle();
-    return static_cast<jint>(pointer<Texture>(texture)->height());
+    return jvm::handled(env, [&] {
+        Renderer::get().waitIdle();
+        return static_cast<jint>(pointer<Texture>(texture)->height());
+    });
 }
 
 AT_EXPORT(jlong, activeTexture)(JNIEnv *env

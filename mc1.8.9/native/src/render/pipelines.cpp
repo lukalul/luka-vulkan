@@ -1,5 +1,6 @@
 #include "render/pipelines.h"
 
+#include "core/crash.h"
 #include "core/error.h"
 #include "core/log.h"
 #include "render/custom_programs.h"
@@ -99,6 +100,7 @@ namespace at {
     }
 
     VkShaderModule ShaderLibrary::module(const std::string &module_name) {
+        std::lock_guard guard(modulesLock);
         if (auto found = modules.find(module_name); found != modules.end()) return found->second;
         for (const auto &[name, code, words]: EMBEDDED_SHADERS) {
             if (module_name != name) continue;
@@ -297,6 +299,7 @@ namespace at {
     }
 
     void Pipelines::work() {
+        crash::threadStart("luka-pipelines");
         while (true) {
             Recipe recipe{};
             {
@@ -311,6 +314,8 @@ namespace at {
                 pipeline = compile(recipe.key, *recipe.layout, *recipe.pass);
             } catch (const std::exception &error) {
                 log::warn("Unable to precompile a pipeline: %s", error.what());
+            } catch (...) {
+                log::warn("Unable to precompile a pipeline: unknown error");
             }
             {
                 std::lock_guard guard(lock);

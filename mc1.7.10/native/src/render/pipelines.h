@@ -50,6 +50,8 @@ namespace at {
         VkShaderModule module(const std::string &module_name);
 
         const Device &device;
+        // the pipeline workers and the render thread both create modules
+        std::mutex modulesLock;
         std::unordered_map<std::string, VkShaderModule> modules;
         std::unique_ptr<CustomPrograms> customPrograms;
     };

@@ -1,4 +1,5 @@
 #include "vulkan/device.h"
+#include "core/crash.h"
 #include "core/log.h"
 
 #include "core/error.h"
@@ -82,6 +83,22 @@ namespace at {
         driverVersion = properties.driverVersion;
         apiVersion = properties.apiVersion;
         vendorId = properties.vendorID;
+        {
+            VkPhysicalDeviceDriverProperties driver{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
+            bool driverQuery = vkGetPhysicalDeviceProperties2KHR &&
+                               (std::min(instance.apiVersion, apiVersion) >= VK_API_VERSION_1_2 ||
+                                (instance.properties2 && hasExtension(physical, "VK_KHR_driver_properties")));
+            if (driverQuery) {
+                VkPhysicalDeviceProperties2 properties2{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+                properties2.pNext = &driver;
+                vkGetPhysicalDeviceProperties2KHR(physical, &properties2);
+                driver.driverName[VK_MAX_DRIVER_NAME_SIZE - 1] = 0;
+                driver.driverInfo[VK_MAX_DRIVER_INFO_SIZE - 1] = 0;
+            }
+            std::string driverText = driverQuery ? std::string(driver.driverName) + " " + driver.driverInfo : "";
+            crash::setDevice(properties.deviceName, properties.vendorID, properties.deviceID, driverVersion, apiVersion,
+                             driverText.c_str());
+        }
         maxImageDimension = limits.maxImageDimension2D;
         maxSamplerLodBias = limits.maxSamplerLodBias;
         maxAnisotropy = limits.maxSamplerAnisotropy;
@@ -445,6 +462,28 @@ namespace at {
                           ? VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT
                           : VK_IMAGE_ASPECT_DEPTH_BIT;
         packDepthFormat = supportsDepth(VK_FORMAT_D32_SFLOAT) ? VK_FORMAT_D32_SFLOAT : depthFormat;
+
+        // Formats every picture and target is made in. Missing support is reported by name instead of failing later
+        // inside the driver.
+        auto formatFeatures = [&](VkFormat format) {
+            VkFormatProperties formatProperties{};
+            vkGetPhysicalDeviceFormatProperties(physical, format, &formatProperties);
+            return formatProperties.optimalTilingFeatures;
+        };
+        constexpr VkFormatFeatureFlags TARGET = VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT |
+                                                VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT |
+                                                VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
+        VkFormatFeatureFlags color = formatFeatures(VK_FORMAT_B8G8R8A8_UNORM);
+        if ((color & (TARGET | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT)) !=
+            (TARGET | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT))
+            fail("The GPU cannot draw into or sample B8G8R8A8_UNORM images (format features " + std::to_string(color) + ")");
+        if ((color & (VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT)) !=
+            (VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT))
+            log::warn("B8G8R8A8_UNORM images cannot be blitted (format features %u)", static_cast<u32>(color));
+        floatTargets = (formatFeatures(VK_FORMAT_R16G16B16A16_SFLOAT) & TARGET) == TARGET;
+        if (!floatTargets) log::warn("R16G16B16A16_SFLOAT cannot be a blended target: float targets are made 8-bit");
+        if (limits.maxBoundDescriptorSets < 3)
+            fail("The GPU binds only " + std::to_string(limits.maxBoundDescriptorSets) + " descriptor sets (3 are needed)");
     }
 
     Device::~Device() {
@@ -456,7 +495,7 @@ namespace at {
         for (u32 i = 0; i < memory.memoryTypeCount; i++) {
             if (!(typeBits & (1u << i))) continue;
             VkMemoryPropertyFlags flags = memory.memoryTypes[i].propertyFlags;
-            if ((flags & required) != required) continue;
+            if ((flags & required) != required || !memoryUsable(i, required)) continue;
             if ((flags & preferred) == preferred) return i;
             if (fallback < 0) fallback = static_cast<int>(i);
         }

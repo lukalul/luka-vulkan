@@ -24,7 +24,17 @@ namespace at {
         VkMemoryPropertyFlags memoryFlags(u32 type) const { return memory.memoryTypes[type].propertyFlags; }
 
         bool memoryAllows(u32 type, u32 typeBits, VkMemoryPropertyFlags required) const {
-            return type < memory.memoryTypeCount && (typeBits & (1u << type)) && (memoryFlags(type) & required) == required;
+            return type < memory.memoryTypeCount && (typeBits & (1u << type)) && (memoryFlags(type) & required) == required &&
+                   memoryUsable(type, required);
+        }
+
+        // Types that need a feature which is never enabled (protected memory, AMD device-coherent memory) are not
+        // allocated from: vkAllocateMemory on them is not allowed and some drivers crash instead of failing.
+        bool memoryUsable(u32 type, VkMemoryPropertyFlags required) const {
+            constexpr VkMemoryPropertyFlags NEEDS_FEATURE = VK_MEMORY_PROPERTY_PROTECTED_BIT | 0x40u | 0x80u;
+            VkMemoryPropertyFlags flags = memoryFlags(type);
+            if (flags & NEEDS_FEATURE) return false;
+            return !(flags & VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT) || (required & VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT);
         }
         void waitIdle() const { vkDeviceWaitIdle(handle); }
 
@@ -56,6 +66,8 @@ namespace at {
         bool tessellationShader = false;
         bool shaderStores = false;
         bool interop = false;
+        // R16G16B16A16_SFLOAT can be drawn into, blended and sampled; without it float targets are made 8-bit
+        bool floatTargets = true;
         // luka: VK_EXT_full_screen_exclusive enabled, so the swapchain can forbid exclusive fullscreen (ASTATINE_FSE=off)
         bool fullScreenExclusiveOff = false;
         u8 luid[8] = {};

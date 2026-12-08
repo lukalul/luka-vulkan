@@ -1,6 +1,7 @@
 #include "core/flags.h"
 #include "render/renderer.h"
 
+#include "core/crash.h"
 #include "core/error.h"
 #include "core/log.h"
 #include "core/prof.h"
@@ -42,6 +43,18 @@ namespace at {
 
     void Renderer::initialize(const WindowSystem &system, bool validation, std::string cacheFile) {
         if (instance) fail("Renderer is already initialized");
+        crash::install();
+        try {
+            initializeSteps(system, validation, std::move(cacheFile));
+        } catch (const std::exception &error) {
+            std::string line = std::string("Renderer startup failed: ") + error.what();
+            crash::print(line.c_str());
+            throw;
+        }
+    }
+
+    // Each step prints its result to stderr (flushed), so a start that dies inside a driver still shows how far it got.
+    void Renderer::initializeSteps(const WindowSystem &system, bool validation, std::string cacheFile) {
         windowSystem = system;
         // luka: headless (no surface functions given): no window to draw into, frames go to offscreen images
         bool headless = !system.createSurface;
@@ -54,14 +67,29 @@ namespace at {
             if (!names) fail("SDL has no Vulkan support");
             extensions.assign(names, names + count);
         }
-        vulkanInstance = std::make_unique<Instance>(getInstanceProcAddr, extensions, validation);
+        {
+            crash::Step step("Vulkan instance");
+            vulkanInstance = std::make_unique<Instance>(getInstanceProcAddr, extensions, validation);
+            step.done();
+        }
         if (headless) {
             log::info("Headless: no window surface");
-        } else if (!system.createSurface(system.window, vulkanInstance->handle, nullptr, &windowSurface)) {
-            fail("Unable to create a Vulkan surface");
+        } else {
+            crash::Step step("window surface");
+            if (!system.createSurface(system.window, vulkanInstance->handle, nullptr, &windowSurface))
+                fail("Unable to create a Vulkan surface");
+            step.done();
         }
-        new Renderer(windowSurface, system, std::move(cacheFile));
+        try {
+            new Renderer(windowSurface, system, std::move(cacheFile));
+        } catch (...) {
+            // the half-made renderer is gone; nothing may reach it through instance
+            instance = nullptr;
+            throw;
+        }
+        crash::Step step("render thread");
         instance->startThread();
+        step.done();
     }
 
     void Renderer::shutdown() {
@@ -69,6 +97,7 @@ namespace at {
             instance->stopThread();
             delete instance;
             instance = nullptr;
+            crash::cleanExit();
         }
         if (vulkanInstance) {
             if (windowSurface) windowSystem.destroySurface(vulkanInstance->handle, windowSurface, nullptr);
@@ -109,8 +138,11 @@ namespace at {
         instance = this;
         contextValue = std::make_unique<Context>();
         Context &context = *contextValue;
+        crash::Step deviceStep("Vulkan device");
         context.device = std::make_unique<Device>(*vulkanInstance, surfaceHandle);
         Device &device = *context.device;
+        deviceStep.done(device.bindless ? "bindless textures" : "bound textures");
+        crash::Step resourcesStep("shaders, samplers, texture table, geometry");
         context.allocator = std::make_unique<MemoryAllocator>(device);
         context.shaders = std::make_unique<ShaderLibrary>(device);
         context.pipelines = std::make_unique<Pipelines>(device, *context.shaders, std::move(cacheFile));
@@ -121,7 +153,9 @@ namespace at {
             context.textures = std::make_unique<BoundTextureTable>(device, context.pipelines->textureSetLayout);
         }
         context.geometry = std::make_unique<GeometryArena>(device, *context.allocator);
+        resourcesStep.done();
 
+        crash::Step streamsStep("frame resources and streams");
         for (u32 i = 0; i < FRAMES; i++) frames.push_back(std::make_unique<FrameResources>(device));
         stream = std::make_unique<FrameStream>(device, *context.allocator, STREAM_SIZE, FRAMES,
                                                VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
@@ -137,6 +171,8 @@ namespace at {
         environments = std::make_unique<FrameStream>(device, *context.allocator,
                                                      ENVIRONMENTS_PER_FRAME * sizeof(EnvironmentBlock), FRAMES,
                                                      VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        streamsStep.done();
+        crash::Step passesStep("render passes and presenter");
         offscreenDepthPass = std::make_unique<RenderPassType>(device, RenderPassType::Kind::Offscreen, 0,
                                                               VK_FORMAT_B8G8R8A8_UNORM,
                                                               device.depthFormat);
@@ -145,7 +181,9 @@ namespace at {
                                                               VK_FORMAT_UNDEFINED);
         // luka: float colour target for mods that accumulate frames (motion blur history, subframe)
         offscreenFloatPass = std::make_unique<RenderPassType>(device, RenderPassType::Kind::Offscreen, 3,
-                                                              VK_FORMAT_R16G16B16A16_SFLOAT,
+                                                              device.floatTargets
+                                                                  ? VK_FORMAT_R16G16B16A16_SFLOAT
+                                                                  : VK_FORMAT_B8G8R8A8_UNORM,
                                                               VK_FORMAT_UNDEFINED);
         presenter = createPresenter(device, surfaceHandle, system, *context.allocator);
         surfacePass = std::make_unique<RenderPassType>(device, RenderPassType::Kind::Surface, 2, presenter->format,
@@ -163,8 +201,12 @@ namespace at {
             directKeepNanos = static_cast<u64>(std::strtoull(keep, nullptr, 10)) * 1'000'000;
             directKeepDefault = directKeepNanos.load();
         }
+        passesStep.done();
+        crash::Step prewarmStep("pipeline cache");
         RenderPassType *passes[3] = {offscreenDepthPass.get(), offscreenColorPass.get(), surfacePass.get()};
         context.pipelines->prewarm(layouts, passes);
+        prewarmStep.done();
+        crash::Step lastStep("startup resources and terrain");
         createFrameSet();
         writing.data = static_cast<u8 *>(std::calloc(1, CHUNK_SIZE));
         writing.capacity = CHUNK_SIZE;
@@ -178,6 +220,7 @@ namespace at {
         u32 white = 0xFFFFFFFFu;
         uploadTexture(fallback.get(), 0, 0, 0, 1, 1, reinterpret_cast<const u8 *>(&white), 1);
         terrain = std::make_unique<Terrain>(*this);
+        lastStep.done();
     }
 
     Renderer::~Renderer() {
@@ -444,14 +487,27 @@ namespace at {
 
     Framebuffer *Renderer::createFramebuffer(u32 width, u32 height, bool depth, bool floating) {
         Context &context = *contextValue;
-        auto *framebuffer = new Framebuffer(*context.device, *context.allocator,
-                                            floating ? *offscreenFloatPass : depth ? *offscreenDepthPass : *offscreenColorPass,
-                                            width, height);
+        crash::note("create framebuffer", width, height, depth, floating);
+        u32 largest = context.device->maxImageDimension;
+        Framebuffer *framebuffer;
+        try {
+            if (width == 0 || height == 0 || (largest && (width > largest || height > largest)))
+                fail("A " + std::to_string(width) + "x" + std::to_string(height) + " framebuffer is not possible (largest " +
+                     std::to_string(largest) + ")");
+            framebuffer = new Framebuffer(*context.device, *context.allocator,
+                                          floating ? *offscreenFloatPass : depth ? *offscreenDepthPass : *offscreenColorPass,
+                                          width, height);
+        } catch (const Error &) {
+            // counted like a skipped picture, so mods that watch skippedPictures shrink or stop their effect
+            skippedPictures.fetch_add(1);
+            throw;
+        }
         framebuffers.insert(framebuffer);
         return framebuffer;
     }
 
     void Renderer::releaseFramebuffer(Framebuffer *framebuffer) {
+        crash::note("release framebuffer", framebuffer->width(), framebuffer->height());
         if (scaleSource == framebuffer) {
             scaleSource = nullptr;
             if (target == scaleTarget) bindTarget(surface.get());
@@ -690,10 +746,25 @@ namespace at {
         defer([geometry, mesh] { GeometryArena::release(mesh); });
     }
 
+    void Renderer::skipPicture(Texture *texture, u32 width, u32 height, const char *reason) {
+        skippedPictures.fetch_add(1);
+        static std::atomic<int> printed{0};
+        if (printed.fetch_add(1) < 8) {
+            std::fprintf(stderr, "[luka-vulkan] skipped a %ux%u picture: %s\n", width, height, reason);
+            std::fflush(stderr);
+        }
+        texture->detach();
+        state.texturesChanged();
+    }
+
     void Renderer::allocateTexture(Texture *texture, u32 levels, u32 width, u32 height) {
         Context &context = *contextValue;
         GpuImage *image;
+        crash::note("allocate texture", width, height, levels);
         try {
+            u32 largest = context.device->maxImageDimension;
+            if (largest && (width > largest || height > largest))
+                throw Error("a picture larger than the GPU allows (" + std::to_string(largest) + ")");
             if (u64(width) * height >= 512u * 512u && flags::get(flags::FAIL_PICTURES) > 0) {
                 flags::values[flags::FAIL_PICTURES].fetch_sub(1);
                 throw VulkanError(VK_ERROR_OUT_OF_HOST_MEMORY, "vkCreateImage (rig test)");
@@ -705,14 +776,14 @@ namespace at {
                                  VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
         } catch (const VulkanError &error) {
             // luka (2026-12-06, an 8 GB Intel UHD laptop closed when Motion Blur was turned on: vkCreateImage
-            // VkResult -1): a picture that cannot be made while the PC is out of memory is left empty and the game
-            // keeps running. Mods can see it through Native.skippedPictures() and give up their effect.
-            if (error.result != VK_ERROR_OUT_OF_HOST_MEMORY && error.result != VK_ERROR_OUT_OF_DEVICE_MEMORY) throw;
-            skippedPictures.fetch_add(1);
-            std::fprintf(stderr, "[luka-vulkan] out of memory, skipped a %ux%u picture (%s)\n", width, height, error.what());
-            std::fflush(stderr);
-            texture->detach();
-            state.texturesChanged();
+            // VkResult -1): a picture that cannot be made (out of memory, or refused by the driver) is left empty and
+            // the game keeps running. Mods can see it through Native.skippedPictures() and shrink or give up their
+            // effect. Only a lost device still ends the game.
+            if (error.result == VK_ERROR_DEVICE_LOST) throw;
+            skipPicture(texture, width, height, error.what());
+            return;
+        } catch (const Error &error) {
+            skipPicture(texture, width, height, error.what());
             return;
         }
         texture->attach(image, false);
@@ -760,7 +831,25 @@ namespace at {
     void Renderer::copyFromTarget(Texture *texture, u32 level, i32 destinationX, i32 destinationY, i32 x, i32 y,
                                   u32 width, u32 height) {
         GpuImage *image = texture->image;
-        if (!image) return;
+        if (!image || level >= image->levels) return;
+        crash::note("copy from target", x, y, width, height);
+        {
+            // a copy is cut to the part that lies inside both images, as glCopyTexSubImage2D leaves the rest alone
+            i32 sourceWidth = static_cast<i32>(target->width()), sourceHeight = static_cast<i32>(target->height());
+            i32 levelWidth = static_cast<i32>(std::max(image->width >> level, 1u));
+            i32 levelHeight = static_cast<i32>(std::max(image->height >> level, 1u));
+            i64 left = std::max<i64>({0, x, i64(x) - destinationX});
+            i64 bottom = std::max<i64>({0, y, i64(y) - destinationY});
+            i64 right = std::min<i64>({i64(x) + width, sourceWidth, i64(x) - destinationX + levelWidth});
+            i64 top = std::min<i64>({i64(y) + height, sourceHeight, i64(y) - destinationY + levelHeight});
+            if (right <= left || top <= bottom) return;
+            destinationX += static_cast<i32>(left - x);
+            destinationY += static_cast<i32>(bottom - y);
+            x = static_cast<i32>(left);
+            y = static_cast<i32>(bottom);
+            width = static_cast<u32>(right - left);
+            height = static_cast<u32>(top - bottom);
+        }
         ensureRecording();
         endPass();
         if (target == surface.get()) {
@@ -808,7 +897,7 @@ namespace at {
 
     void Renderer::copyFromSurface(const GpuImage *image, u32 level, i32 destinationX, i32 destinationY, i32 x, i32 y,
                                    u32 width, u32 height) const {
-        if (surface->imageIndex < 0) return;
+        if (surface->imageIndex < 0 || !surface->readSource()) return;
         VkImage source = surface->image();
         i32 top = static_cast<i32>(surface->height()) - y;
         imageBarrier(main, source, VK_IMAGE_ASPECT_COLOR_BIT, 1, surface->layout(),
@@ -993,16 +1082,20 @@ namespace at {
             VkImageLayout layout;
             bool window;
             i32 height;
+            i32 width;
         };
         auto side = [&](DrawTarget *drawTarget, bool write) -> std::optional<Side> {
             if (drawTarget == surface.get()) {
+                // the window image can only be blitted from or into when the swapchain allows it
+                if (write ? !surface->blitTarget() : !surface->readSource()) return std::nullopt;
                 if (write ? !surface->acquireImage() : surface->imageIndex < 0) return std::nullopt;
-                return Side{surface->image(), surface->layout(), true, static_cast<i32>(surface->height())};
+                return Side{surface->image(), surface->layout(), true, static_cast<i32>(surface->height()),
+                            static_cast<i32>(surface->width())};
             }
             auto *framebuffer = static_cast<Framebuffer *>(drawTarget);
             if (!framebuffer->color) return std::nullopt;
             return Side{framebuffer->color->handle, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, false,
-                        static_cast<i32>(framebuffer->height())};
+                        static_cast<i32>(framebuffer->height()), static_cast<i32>(framebuffer->width())};
         };
         std::optional<Side> read = side(from, false), write = side(to, true);
         if (!read || !write) return;
@@ -1016,6 +1109,18 @@ namespace at {
         region.dstSubresource = region.srcSubresource;
         offsets(*read, sourceRect, region.srcOffsets);
         offsets(*write, destinationRect, region.dstOffsets);
+        // blit corners outside an image are not allowed: they are pulled to its edge (the scale stays close enough
+        // for the copies games make, which lie inside both images anyway)
+        auto inside = [](const Side &at, VkOffset3D (&corners)[2]) {
+            for (VkOffset3D &corner: corners) {
+                corner.x = std::clamp(corner.x, 0, at.width);
+                corner.y = std::clamp(corner.y, 0, at.height);
+            }
+            return corners[0].x != corners[1].x && corners[0].y != corners[1].y;
+        };
+        if (!inside(*read, region.srcOffsets) || !inside(*write, region.dstOffsets)) return;
+        crash::note("copy framebuffer", region.srcOffsets[1].x, region.srcOffsets[1].y, region.dstOffsets[1].x,
+                    region.dstOffsets[1].y);
         imageBarrier(main, read->image, VK_IMAGE_ASPECT_COLOR_BIT, 1, read->layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
         imageBarrier(main, write->image, VK_IMAGE_ASPECT_COLOR_BIT, 1, write->layout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
         vkCmdBlitImage(main, read->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, write->image,
@@ -1126,6 +1231,7 @@ namespace at {
     }
 
     void Renderer::present() {
+        crash::note("present", static_cast<long long>(frameIndex));
         renderScaleEnd(); // luka: a world pass that never finished (it threw)
         ensureRecording();
         if (externalPass && std::getenv("ASTATINE_PASS_DEBUG")) log::warn("present while a shader pack pass is open");
@@ -1145,6 +1251,10 @@ namespace at {
             lastShown = prof::now();
         }
         surface->endFrame();
+        if (!firstFramePresented && acquired) {
+            firstFramePresented = true;
+            crash::print("first frame presented");
+        }
         updateDirect();
         frameIndex = (frameIndex + 1) % FRAMES;
         const u64 ended = prof::now();

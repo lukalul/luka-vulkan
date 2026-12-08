@@ -111,6 +111,8 @@ namespace at {
 
         static void initialize(const WindowSystem &system, bool validation, std::string cacheFile);
 
+        static void initializeSteps(const WindowSystem &system, bool validation, std::string cacheFile);
+
         static void shutdown();
 
         Renderer(VkSurfaceKHR surfaceHandle, const WindowSystem &system, std::string cacheFile);
@@ -136,6 +138,14 @@ namespace at {
         void releaseMesh(Mesh *mesh);
 
         void allocateTexture(Texture *texture, u32 levels, u32 width, u32 height);
+
+        // runs one native command; a failure that costs only a picture or an effect skips the command (skipNative)
+        void runNative(u32 code, const u8 *data, u32 bytes);
+
+        void skipNative(u32 code, const char *reason);
+
+        // leaves a picture that could not be made empty, counts it in skippedPictures and prints the reason
+        void skipPicture(Texture *texture, u32 width, u32 height, const char *reason);
 
         /** luka: pictures that could not be made (the PC ran out of memory) and were skipped instead of crashing. */
         std::atomic<u32> skippedPictures{0};
@@ -471,6 +481,7 @@ namespace at {
         VkDescriptorPool framePool = VK_NULL_HANDLE;
         VkDescriptorSet frameSet = VK_NULL_HANDLE;
         u32 frameIndex = 0;
+        bool firstFramePresented = false;
         // luka: a frame further in flight is a frame of extra delay when the GPU is the slow side. While frames take
         // longer than this, only two are allowed in flight (the frame two back is waited for).
         static constexpr u64 LOW_DELAY_NANOS = 1'000'000;
