@@ -804,7 +804,13 @@ namespace at {
     void Renderer::copyStaged(Texture *texture, u32 level, i32 x, i32 y, u32 width, u32 height, VkBuffer buffer,
                               u64 offset) {
         GpuImage *image = texture->image;
-        if (!image) return;
+        if (!image || level >= image->levels) return;
+        // luka: keep the copy inside the level (a copy past its edge is invalid; some drivers end the game)
+        u32 levelWidth = std::max(image->width >> level, 1u), levelHeight = std::max(image->height >> level, 1u);
+        if (x < 0 || y < 0 || u32(x) >= levelWidth || u32(y) >= levelHeight) return;
+        u32 rowLength = width;
+        width = std::min(width, levelWidth - u32(x));
+        height = std::min(height, levelHeight - u32(y));
         bool inlineCopy = texture->usedSerial == serial;
         if (inlineCopy) endPass();
         VkCommandBuffer commands = inlineCopy ? main : setup;
@@ -814,6 +820,7 @@ namespace at {
         }
         VkBufferImageCopy region{};
         region.bufferOffset = offset;
+        region.bufferRowLength = rowLength;
         region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, 0, 1};
         region.imageOffset = {x, y, 0};
         region.imageExtent = {width, height, 1};

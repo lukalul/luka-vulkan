@@ -1,5 +1,7 @@
 #include "vulkan/memory.h"
 
+#include <algorithm>
+
 #include "core/error.h"
 #include "vulkan/device.h"
 
@@ -114,6 +116,18 @@ namespace at {
         allocator.release(allocation);
     }
 
+    // luka: OpenGL's default max level is 1000, and the level count a mod's picture gets comes from it. Vulkan refuses
+    // more levels than the size has (a 1920x1080 picture has 11); NVIDIA lets it pass, other drivers may not.
+    static u32 levelsFor(const ImageShape &shape, u32 levels) {
+        u32 largest = std::max(std::max(shape.width, shape.height), shape.depth);
+        u32 chain = 1;
+        while (largest > 1) {
+            largest >>= 1;
+            chain++;
+        }
+        return std::max(1u, std::min(levels, chain));
+    }
+
     GpuImage::GpuImage(const Device &device, MemoryAllocator &allocator, u32 width, u32 height, u32 levels,
                        VkFormat format,
                        VkImageAspectFlags aspect, VkImageUsageFlags usage)
@@ -122,7 +136,7 @@ namespace at {
 
     GpuImage::GpuImage(const Device &device, MemoryAllocator &allocator, const ImageShape &shape, u32 levels, VkFormat format,
                        VkImageAspectFlags aspect, VkImageUsageFlags usage)
-        : width(shape.width), height(shape.height), depth(shape.depth), layers(shape.layers), levels(levels), format(format),
+        : width(shape.width), height(shape.height), depth(shape.depth), layers(shape.layers), levels(levelsFor(shape, levels)), format(format),
           aspect(aspect), viewType(shape.viewType), device(device), allocator(allocator) {
         VkImageCreateInfo info{.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
         bool cube = viewType == VK_IMAGE_VIEW_TYPE_CUBE || viewType == VK_IMAGE_VIEW_TYPE_CUBE_ARRAY;
@@ -134,7 +148,7 @@ namespace at {
                                    : VK_IMAGE_TYPE_2D;
         info.format = format;
         info.extent = {.width = width, .height = info.imageType == VK_IMAGE_TYPE_1D ? 1 : height, .depth = depth};
-        info.mipLevels = levels;
+        info.mipLevels = this->levels;
         info.arrayLayers = layers;
         info.samples = VK_SAMPLE_COUNT_1_BIT;
         info.tiling = VK_IMAGE_TILING_OPTIMAL;
@@ -152,7 +166,7 @@ namespace at {
         }
         try {
             check(vkBindImageMemory(device.handle, handle, allocation.memory, allocation.offset), "vkBindImageMemory");
-            view = createView(levels);
+            view = createView(this->levels);
         } catch (...) {
             vkDestroyImage(device.handle, handle, nullptr);
             allocator.release(allocation);

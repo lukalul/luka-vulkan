@@ -70,12 +70,13 @@ public final class CenterDepthSampler {
 					uniform bool firstSample;
 					layout(location=0) out float iris_fragColor;
 					void main(){
-					 float currentDepth=1.0-texture(depth,vec2(0.5)).r;
+					 float currentDepth=texture(depth,vec2(0.5)).r;
 					 float oldDepth=texture(altDepth,vec2(0.5)).r;
 					 float weight=decay<0.0?1.0:1.0-exp(-decay*lastFrameTime);
 					 iris_fragColor=firstSample||isnan(oldDepth)?currentDepth:mix(oldDepth,currentDepth,weight);
 					}
-					"""), outputs, Collections.singletonList(null));
+					""".replace("float currentDepth=texture(depth,vec2(0.5)).r;", net.irisshaders.iris.pipeline.GraphicsBackend.isReversedDepth()
+					? "float currentDepth=1.0-texture(depth,vec2(0.5)).r;" : "float currentDepth=texture(depth,vec2(0.5)).r;")), outputs, Collections.singletonList(null));
 			cleanup.add(this.program::destroy);
 			this.program.getUniforms().uniform1f(UniformUpdateFrequency.PER_FRAME, "lastFrameTime", () -> this.frameTime);
 			this.program.getUniforms()

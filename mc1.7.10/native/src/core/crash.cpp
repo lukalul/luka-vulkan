@@ -58,6 +58,63 @@ namespace at::crash {
         char report[48 * 1024];
         std::size_t reportLength = 0;
 
+#ifdef _WIN32
+        // The black box: the same recent operations, kept in a small file mapped into memory. Pages written there
+        // belong to the system's file cache, so they reach the disk even when the process is ended at once (a
+        // driver's fail-fast, the process being killed), where none of the handlers above get to run. The next start
+        // reads it and, if that game never closed normally and wrote no report of its own, writes the crash file.
+        constexpr const char *BOX_NAME = "luka-vulkan-blackbox.bin";
+        constexpr unsigned BOX_MAGIC = 0x58424B4Cu; // "LKBX"
+        constexpr unsigned BOX_VERSION = 2;
+        constexpr unsigned BOX_OPS = 16;
+        // state: 1 running, 2 closed normally, 3 the run wrote a fatal report itself
+        constexpr long BOX_RUNNING = 1, BOX_CLOSED = 2, BOX_REPORTED = 3;
+
+        struct BoxSlot {
+            char what[40];
+            char thread[24];
+            long long a, b, c, d;
+            unsigned long long ticks;
+            unsigned long threadId;
+            unsigned pad;
+        };
+
+        struct Box {
+            unsigned magic, version;
+            volatile long state;
+            unsigned long pid;
+            unsigned long long startTime; // FILETIME, UTC
+            volatile unsigned long long lastTime;
+            unsigned long long startTicks;
+            volatile unsigned long long lastTicks;
+            volatile unsigned opcode;
+            volatile long next;
+            volatile unsigned long long presents;
+            volatile unsigned long long presentTicks;
+            volatile unsigned opsNext;
+            volatile unsigned firstChance;
+            unsigned ops[BOX_OPS];
+            char lastStep[128];
+            char lastStepState[32];
+            char device[256];
+            char driver[160];
+            unsigned vendor, deviceId;
+            BoxSlot slots[RING];
+        };
+
+        Box *box = nullptr;
+
+        unsigned long long fileTimeNow() {
+            FILETIME time;
+            GetSystemTimeAsFileTime(&time);
+            return (static_cast<unsigned long long>(time.dwHighDateTime) << 32) | time.dwLowDateTime;
+        }
+
+        void boxState(long state) {
+            if (box) InterlockedExchange(&box->state, state);
+        }
+#endif
+
         unsigned long currentThreadId() {
 #ifdef _WIN32
             return GetCurrentThreadId();
@@ -377,6 +434,9 @@ namespace at::crash {
 #endif
             appendRecent();
             flushReport(true);
+#ifdef _WIN32
+            boxState(BOX_REPORTED);
+#endif
             if (locked) unlockWriter();
         }
 
@@ -426,6 +486,10 @@ namespace at::crash {
             if (!fatal) append("(Written at the moment the exception happened; if the game kept running, it was handled.)\n");
             appendRecent();
             flushReport(fatal);
+            if (box) {
+                if (fatal) boxState(BOX_REPORTED);
+                else box->firstChance = 1;
+            }
             if (locked) unlockWriter();
         }
 
@@ -457,6 +521,123 @@ namespace at::crash {
             }
             return previousFilter ? previousFilter(info) : EXCEPTION_CONTINUE_SEARCH;
         }
+
+        void localTime(unsigned long long fileTime, char *out, std::size_t size) {
+            FILETIME utc{static_cast<DWORD>(fileTime & 0xFFFFFFFFull), static_cast<DWORD>(fileTime >> 32)};
+            FILETIME local;
+            SYSTEMTIME parts;
+            if (!fileTime || !FileTimeToLocalFileTime(&utc, &local) || !FileTimeToSystemTime(&local, &parts)) {
+                copyText(out, size, "?");
+                return;
+            }
+            std::snprintf(out, size, "%04u-%02u-%02u %02u:%02u:%02u", parts.wYear, parts.wMonth, parts.wDay, parts.wHour,
+                          parts.wMinute, parts.wSecond);
+        }
+
+        // The game that wrote the box is still running (a second game in the same folder): leave its box alone.
+        bool stillRunning(const Box &old) {
+            HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, old.pid);
+            if (!process) return false;
+            DWORD code = 0;
+            FILETIME created, exited, kernel, user;
+            bool alive = GetExitCodeProcess(process, &code) && code == STILL_ACTIVE &&
+                         GetProcessTimes(process, &created, &exited, &kernel, &user) &&
+                         ((static_cast<unsigned long long>(created.dwHighDateTime) << 32) | created.dwLowDateTime) <= old.startTime;
+            CloseHandle(process);
+            return alive;
+        }
+
+        // Writes what the box of a game that ended without closing normally holds. The file gets that game's last
+        // time, so a check for "written since this start" does not take it for the new game's crash.
+        void reportPrevious(const Box &old) {
+            reportLength = 0;
+            char started[32], last[32];
+            localTime(old.startTime, started, sizeof(started));
+            localTime(old.lastTime, last, sizeof(last));
+            append("---- luka Vulkan renderer: the last game did not close normally ----\n");
+            append("Kind: no clean close and no crash report of its own (the graphics driver ending the game at once, "
+                   "for example a fail-fast 0xC0000409; the game being killed; or the PC turning off)\n");
+            append("Started: %s, last sign of life: %s (%llu s later), process %lu\n", started, last,
+                   static_cast<unsigned long long>((old.lastTicks - old.startTicks) / 1000ull), old.pid);
+            append("Frames presented: %llu, the last %llu ms before the last sign of life\n",
+                   static_cast<unsigned long long>(old.presents),
+                   static_cast<unsigned long long>(old.presents ? old.lastTicks - old.presentTicks : 0));
+            append("Render thread opcode at the end: %u%s\n", old.opcode, old.opcode ? "" : " (idle)");
+            append("Render opcodes before it (newest first):");
+            unsigned opsEnd = old.opsNext;
+            unsigned opsCount = opsEnd < BOX_OPS ? opsEnd : BOX_OPS;
+            for (unsigned i = 0; i < opsCount; i++) append(" %u", old.ops[(opsEnd - 1 - i) % BOX_OPS]);
+            append("\n");
+            Box copy = old;
+            copy.lastStep[sizeof(copy.lastStep) - 1] = 0;
+            copy.lastStepState[sizeof(copy.lastStepState) - 1] = 0;
+            copy.device[sizeof(copy.device) - 1] = 0;
+            copy.driver[sizeof(copy.driver) - 1] = 0;
+            append("Last startup step: %s%s\n", copy.lastStep, copy.lastStepState);
+            append("GPU: %s (vendor 0x%04x, device 0x%04x)\n", copy.device, copy.vendor, copy.deviceId);
+            append("Driver: %s\n", copy.driver);
+            append("Recent operations (newest first, ms before the last sign of life):\n");
+            unsigned end = static_cast<unsigned>(old.next);
+            unsigned count = end < RING ? end : RING;
+            for (unsigned i = 0; i < count; i++) {
+                BoxSlot slot = old.slots[(end - 1 - i) % RING];
+                slot.what[sizeof(slot.what) - 1] = 0;
+                slot.thread[sizeof(slot.thread) - 1] = 0;
+                if (!slot.what[0]) continue;
+                append("  %6lld  %-12s %-34s %lld %lld %lld %lld\n", static_cast<long long>(old.lastTicks - slot.ticks),
+                       slot.thread, slot.what, slot.a, slot.b, slot.c, slot.d);
+            }
+            // a first-chance report from that game is kept: this goes below it
+            bool keep = old.firstChance != 0;
+            HANDLE file = CreateFileA(FILE_NAME, keep ? FILE_APPEND_DATA | FILE_WRITE_ATTRIBUTES : GENERIC_WRITE,
+                                      FILE_SHARE_READ, nullptr, keep ? OPEN_ALWAYS : CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL,
+                                      nullptr);
+            if (file == INVALID_HANDLE_VALUE) return;
+            DWORD done = 0;
+            if (keep) WriteFile(file, "\n", 1, &done, nullptr);
+            WriteFile(file, report, static_cast<DWORD>(reportLength), &done, nullptr);
+            if (old.lastTime) {
+                FILETIME when{static_cast<DWORD>(old.lastTime & 0xFFFFFFFFull), static_cast<DWORD>(old.lastTime >> 32)};
+                SetFileTime(file, nullptr, nullptr, &when);
+            }
+            CloseHandle(file);
+            print("the last game with this renderer did not close normally; luka-vulkan-crash.txt has its last steps");
+        }
+
+        void boxClose() {
+            if (box && box->state == BOX_RUNNING) boxState(BOX_CLOSED);
+        }
+
+        void boxOpen() {
+            HANDLE file = CreateFileA(BOX_NAME, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                                      OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (file == INVALID_HANDLE_VALUE) return;
+            HANDLE mapping = CreateFileMappingA(file, nullptr, PAGE_READWRITE, 0, static_cast<DWORD>(sizeof(Box)), nullptr);
+            void *view = mapping ? MapViewOfFile(mapping, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, sizeof(Box)) : nullptr;
+            if (mapping) CloseHandle(mapping);
+            CloseHandle(file);
+            if (!view) return;
+            auto *opened = static_cast<Box *>(view);
+            if (opened->magic == BOX_MAGIC && opened->version == BOX_VERSION && opened->state == BOX_RUNNING) {
+                if (stillRunning(*opened)) {
+                    UnmapViewOfFile(view);
+                    return;
+                }
+                reportPrevious(*opened);
+            }
+            std::memset(opened, 0, sizeof(Box));
+            opened->magic = BOX_MAGIC;
+            opened->version = BOX_VERSION;
+            opened->pid = GetCurrentProcessId();
+            opened->startTime = opened->lastTime = fileTimeNow();
+            opened->startTicks = opened->lastTicks = ticksNow();
+            copyText(opened->lastStep, sizeof(opened->lastStep), "(none)");
+            copyText(opened->device, sizeof(opened->device), "(not selected yet)");
+            InterlockedExchange(&opened->state, BOX_RUNNING);
+            box = opened;
+            // runs at a normal process exit (also System.exit), not when the process is ended at once
+            std::atexit(boxClose);
+        }
 #endif
     } // namespace
 
@@ -471,6 +652,7 @@ namespace at::crash {
         findJavaHome();
         AddVectoredExceptionHandler(0, vectoredHandler);
         previousFilter = SetUnhandledExceptionFilter(unhandledFilter);
+        boxOpen();
 #endif
     }
 
@@ -500,10 +682,43 @@ namespace at::crash {
         entry.threadId = currentThreadId();
         entry.ticks = ticksNow();
         entry.what = what;
+#ifdef _WIN32
+        if (Box *blackBox = box) {
+            blackBox->lastTicks = entry.ticks;
+            blackBox->lastTime = fileTimeNow();
+            // one present a frame would push every rarer step out of the box: count them instead
+            if (std::strcmp(what, "present") == 0) {
+                blackBox->presents = blackBox->presents + 1;
+                blackBox->presentTicks = entry.ticks;
+                return;
+            }
+            unsigned at = static_cast<unsigned>(InterlockedIncrement(&blackBox->next) - 1) % RING;
+            BoxSlot &slot = blackBox->slots[at];
+            slot.what[0] = 0;
+            slot.a = a;
+            slot.b = b;
+            slot.c = c;
+            slot.d = d;
+            slot.ticks = entry.ticks;
+            slot.threadId = entry.threadId;
+            copyText(slot.thread, sizeof(slot.thread), entry.thread);
+            copyText(slot.what, sizeof(slot.what), what);
+        }
+#endif
     }
 
     void opcode(unsigned code) {
         renderOpcode.store(code, std::memory_order_relaxed);
+#ifdef _WIN32
+        if (Box *blackBox = box) {
+            blackBox->opcode = code;
+            if (code) {
+                unsigned at = blackBox->opsNext;
+                blackBox->ops[at % BOX_OPS] = code;
+                blackBox->opsNext = at + 1;
+            }
+        }
+#endif
     }
 
     void print(const char *text) {
@@ -515,6 +730,12 @@ namespace at::crash {
     void stepBegin(const char *name) {
         copyText(lastStep, sizeof(lastStep), name);
         lastStepState = " (started, did not finish)";
+#ifdef _WIN32
+        if (Box *blackBox = box) {
+            copyText(blackBox->lastStep, sizeof(blackBox->lastStep), name);
+            copyText(blackBox->lastStepState, sizeof(blackBox->lastStepState), lastStepState);
+        }
+#endif
         note("startup step", 0, 0, 0, 0);
         char line[192];
         std::snprintf(line, sizeof(line), "%s...", name);
@@ -524,6 +745,12 @@ namespace at::crash {
     void stepEnd(const char *name, bool ok, const char *detail) {
         copyText(lastStep, sizeof(lastStep), name);
         lastStepState = ok ? " (ok)" : " (failed)";
+#ifdef _WIN32
+        if (Box *blackBox = box) {
+            copyText(blackBox->lastStep, sizeof(blackBox->lastStep), name);
+            copyText(blackBox->lastStepState, sizeof(blackBox->lastStepState), lastStepState);
+        }
+#endif
         char line[512];
         std::snprintf(line, sizeof(line), "%s: %s%s%s%s", name, ok ? "ok" : "failed", detail ? " (" : "",
                       detail ? detail : "", detail ? ")" : "");
@@ -557,6 +784,14 @@ namespace at::crash {
         } else {
             copyText(driverText, sizeof(driverText), decoded);
         }
+#ifdef _WIN32
+        if (Box *blackBox = box) {
+            copyText(blackBox->device, sizeof(blackBox->device), deviceName);
+            copyText(blackBox->driver, sizeof(blackBox->driver), driverText);
+            blackBox->vendor = vendor;
+            blackBox->deviceId = deviceId;
+        }
+#endif
         char line[512];
         std::snprintf(line, sizeof(line), "GPU: %s (vendor 0x%04x, device 0x%04x), driver %s, Vulkan %u.%u.%u",
                       deviceName, vendor, deviceId, driverText, (apiVersion >> 22) & 0x7Fu, (apiVersion >> 12) & 0x3FFu,
@@ -571,5 +806,8 @@ namespace at::crash {
     void cleanExit() {
         int expected = 1;
         if (written.compare_exchange_strong(expected, 0, std::memory_order_acq_rel)) std::remove(FILE_NAME);
+#ifdef _WIN32
+        boxClose();
+#endif
     }
 } // namespace at::crash

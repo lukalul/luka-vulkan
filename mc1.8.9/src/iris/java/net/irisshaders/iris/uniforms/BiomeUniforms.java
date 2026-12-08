@@ -57,7 +57,7 @@ public class BiomeUniforms {
 			})).uniform1i(PER_TICK, "biome_precipitation", playerI(player -> {
 				Biome biome = getBiome(player);
 
-				return biome.isSnowy() ? 2 : biome.isRainy() ? 1 : 0;
+				return yt.ren.astatine.shaderpack.WeatherOverride.precipitation(biome.isSnowy() ? 2 : biome.isRainy() ? 1 : 0); // luka: Custom Weather
 			})).uniform1f(PER_TICK, "rainfall",
 				playerF(player -> ((ExtendedBiome) (Object) getBiome(player)).getDownfall()))
 			.uniform1f(PER_TICK, "temperature",

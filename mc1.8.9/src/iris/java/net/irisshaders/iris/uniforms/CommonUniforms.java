@@ -233,7 +233,8 @@ public final class CommonUniforms {
 		}
 
 		// Note: Ensure this is in the range of 0 to 1 - some custom servers send out of range values.
-		return Math.clamp(0.0F, 1.0F, client.world.getRain(CapturedRenderingState.INSTANCE.getTickDelta()));
+		// luka: Custom Weather can set the rain the pack sees
+		return Math.clamp(0.0F, 1.0F, yt.ren.astatine.shaderpack.WeatherOverride.rain(client.world.getRain(CapturedRenderingState.INSTANCE.getTickDelta())));
 	}
 
 	private static Vector2i getEyeBrightness() {
