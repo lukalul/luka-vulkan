@@ -26,7 +26,7 @@ public abstract class SignRendererMixin extends net.minecraft.client.render.bloc
 	@Unique private boolean astatine$boardInChunk;
 
 	/*
-	 * luka (2026-12-02, owner: "sign text LODs based on the character length, to avoid quad overdraw"). A letter on a sign
+	 * luka: sign text LODs based on the character length, to avoid quad overdraw. A letter on a sign
 	 * is 8 font pixels of 1/96 block; when that comes out under ASTATINE_SIGN_LOD_PX screen pixels (default 2.5, worked
 	 * out from the distance, the window height and the field of view) the letters are a smudge anyway, so each line is
 	 * drawn as one bar as wide as its text, in its colour at about the share of a cell a letter covers, instead of a quad
@@ -117,7 +117,7 @@ public abstract class SignRendererMixin extends net.minecraft.client.render.bloc
 	}
 
 	/*
-	 * luka (2026-12-01, owner's profile: a lobby with 220 wall signs, block entities 26 % of the game thread): sign text only
+	 * luka (2026-12-01, a lobby with 220 wall signs, block entities 26 % of the game thread): sign text only
 	 * changes when the server sends new lines, but every frame vanilla wrapped each line to the sign's width, rebuilt its
 	 * formatted string and measured it twice. Those results are kept; the board's texture is not bound when the board is
 	 * drawn with the chunk. 2026-12-02: kept on the sign itself (SignLines) instead of in three maps shared by all signs,

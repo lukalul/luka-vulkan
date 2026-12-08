@@ -37,7 +37,7 @@ public final class ParticleCull {
 	}
 
 	/**
-	 * luka (2026-12-04, a player's replays showed no particles, report GYULWZNL): SubFrame's replay viewer and renders draw
+	 * luka (replays showed no particles): SubFrame's replay viewer and renders draw
 	 * from their own camera, so this frame's view planes and visible sections do not match it. No culling while any
 	 * SubFrame screen is open (the viewer, its menus and the render all run under one).
 	 */

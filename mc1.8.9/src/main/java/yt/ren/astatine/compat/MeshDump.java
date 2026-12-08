@@ -9,7 +9,7 @@ import org.lwjgl.input.Keyboard;
 import yt.ren.astatine.Native;
 
 /**
- * luka (2026-12-02, owner: "a visual 3D meshing displayer that shows what's meshed with what in terrain"): F3 + M writes
+ * luka: a 3D mesh viewer that shows what is meshed with what in terrain. F3 + M writes
  * the terrain meshes around the camera to .minecraft/luka-meshdumps/mesh-*.lkmd (every quad with its layer, facing group
  * and greedy merge size, each section's buffer place and occluder boxes); open it with tools/luka/meshview.html.
  * -Dluka.meshDumpRadius=N sections (default 3, at most 16).

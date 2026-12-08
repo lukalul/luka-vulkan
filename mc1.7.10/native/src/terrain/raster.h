@@ -7,8 +7,8 @@
 
 namespace at::terrain {
     /*
-     * luka (2026-12-02, owner: "port the occlusion culling features (including rasterized occlusion culling) from
-     * Celeritas"): Celeritas draws each visible section's solid blocks, as a few boxes, into a small software buffer and
+     * luka: occlusion culling ported from Celeritas, including its rasterized occlusion culling.
+     * Celeritas draws each visible section's solid blocks, as a few boxes, into a small software buffer and
      * skips a section whose box is covered there. The graph search (culling.cpp) already has Celeritas' outward-only
      * and angle rules; this is the raster part, done per frame on the frustum-visible list.
      *

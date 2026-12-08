@@ -125,7 +125,7 @@ namespace at {
     }
 
     /*
-     * luka (2026-12-05, players: ~4-7k FPS on Windows, ~10x that on Linux). On Windows (NVIDIA, a window, IMMEDIATE)
+     * luka: ~4-7k FPS on Windows, ~10x that on Linux. On Windows (NVIDIA, a window, IMMEDIATE)
      * the screen gives a window image back ~190 us after it was shown, and every frame's copy into the window waited
      * for that on the GPU: the frame rate could not pass ~5,000 whatever was drawn (rig, sky view: 4,200 FPS, GPU
      * "busy" 220 us of which 190 was that wait; showing every 8th frame: 11,500). Linux's compositors hand images

@@ -17,7 +17,7 @@ import yt.ren.astatine.render.TextureBinding;
 @Mixin(TextureManager.class)
 public abstract class TextureManagerMixin {
 	/*
-	 * luka (2026-12-02, owner's minecart world: binding the minecart texture was a fifth of drawing each minecart). bind()
+	 * luka (2026-12-02, a minecart world: binding the minecart texture was a fifth of drawing each minecart). bind()
 	 * looks the texture up in a HashMap by identifier on every call, and in a modded game that map had bins of identifiers
 	 * with equal hashes (tree bins compared through OSL's equals). Callers pass the same identifier objects frame after
 	 * frame (entity textures are constants), so the last answer for each object is kept in a small table checked by

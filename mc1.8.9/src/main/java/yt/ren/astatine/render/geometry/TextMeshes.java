@@ -12,8 +12,8 @@ import yt.ren.astatine.memory.Memory;
 import yt.ren.astatine.render.GL;
 
 /**
- * luka (2026-12-02, owner: name tags "flushing seems to take a lot of time", "sign rendering is taking up 6.7% of CPU
- * time"). 1.8.9 lays out and emits every glyph of every string again each frame: sign lines, name tags, the scoreboard,
+ * luka: flushing name tags took a lot of time and sign rendering took 6.7% of CPU
+ * time. 1.8.9 lays out and emits every glyph of every string again each frame: sign lines, name tags, the scoreboard,
  * the tab list, the HUD. Text that stays the same is now kept as GPU meshes: the third time a string is drawn with the
  * same colour and shadow, its glyph quads are recorded per colour run (one run per colour code or font page) while it is
  * drawn as usual, and from then on the string is drawn by moving to its position and replaying the runs. Positions are

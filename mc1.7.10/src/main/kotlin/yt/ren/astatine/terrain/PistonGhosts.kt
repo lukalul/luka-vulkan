@@ -11,7 +11,7 @@ import net.minecraft.world.World
 import org.lwjgl.opengl.GL11
 
 /**
- * luka (2026-12-01, owner: "there's a tiny period where the piston disappears"; 1.8.9 has the same class). A piston's
+ * luka (1.8.9 has the same class): a piston's
  * moving block is drawn by its block entity until the move ends; then the entity goes and the block is set, but it only
  * shows once its section is meshed again, which can be a frame or more later (budget, mesh workers, upload). The
  * finished block is drawn here, the way the moving one was, until 100 ms after its section was captured again after

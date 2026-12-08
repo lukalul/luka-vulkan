@@ -6,7 +6,7 @@ import net.minecraft.client.render.model.block.BakedModel;
 import yt.ren.astatine.render.GL;
 
 /**
- * luka (2026-12-02, owner's "Minecart_Testing_v2" world: 2,231 hopper minecarts, 42 % of the game thread drawing the
+ * luka (2026-12-02, a minecart test world: 2,231 hopper minecarts, 42 % of the game thread drawing the
  * hoppers). A block drawn as part of an entity (the block in a minecart, an enderman's block, primed TNT) went through
  * BlockModelRenderer.render(model, brightness, r, g, b), which draws every quad of the model as a draw of its own, every
  * frame. The finished vertices only depend on the model, the brightness (one of the world's 16 light levels) and the

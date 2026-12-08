@@ -282,7 +282,7 @@ object TerrainRenderer {
             if (paceTokens < 1.0) return
         }
         val affordable = (budgetNanos() / snapshotNanos).toInt().coerceAtLeast(1)
-        // luka (2026-12-04, report DJZRHJNP: a replay render at render distance 32 on Linux was killed for memory, exit 137):
+        // luka (a replay render at render distance 32 on Linux was killed for memory, exit 137):
         // at least 2 a frame keeps sections coming while the builders are busy, but at thousands of frames a second (a
         // replay render waiting for its terrain draws frames with nothing in them) that queued thousands of builds, each
         // holding a 430 KB native snapshot, outside Java's heap limit and never given back. Past twice the normal room,
@@ -421,7 +421,7 @@ object TerrainRenderer {
     fun blockEntitySectionCount(): Int = blockEntities.size
 
     /**
-     * luka (2026-12-03, owner's profile 213248: at distance 20 the per-frame pass looked every visible section up in this
+     * luka (2026-12-03, profile 213248: at distance 20 the per-frame pass looked every visible section up in this
      * map, 5.6 % of the game thread, for 15 block entities): the sections that have block entities, as x, y, z into
      * [coords] and their lists into [lists]; returns how many (at most lists.size).
      */

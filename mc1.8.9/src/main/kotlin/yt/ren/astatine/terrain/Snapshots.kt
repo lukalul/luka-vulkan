@@ -37,7 +37,7 @@ object Snapshots {
     private const val URGENT = 2
 
     /**
-     * luka (2026-12-04, report DJZRHJNP): a section with no blocks, because its chunk is not loaded or the chunk has nothing
+     * luka: a section with no blocks, because its chunk is not loaded or the chunk has nothing
      * at that height, has nothing to mesh. In a replay every section past the chunks the server sent is like that (most of
      * the 67,600 sections at render distance 32), and each one used to copy its 27 neighbours into a snapshot and wait in
      * the build queue like a real section.

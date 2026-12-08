@@ -5,7 +5,7 @@
 
 namespace at::flags {
     /*
-     * luka (2026-12-02, owner: "speed everything up"): A/B switches that can change while the game runs
+     * luka: A/B switches that can change while the game runs
      * (Native.setFlag / RigFlags), so a comparison runs as A, B, A, B in one game instead of one game per setting. Each
      * starts from its ASTATINE_* environment variable, as before.
      */

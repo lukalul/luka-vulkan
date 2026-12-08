@@ -13,7 +13,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import yt.ren.astatine.extension.TickLight;
 
 /**
- * luka (2026-12-02, owner's lobby: sign walls were half the game thread, a sixth of it reading light). Every block
+ * luka (2026-12-02, a lobby: sign walls were half the game thread, a sixth of it reading light). Every block
  * entity drawn asked the world for its light every frame: chunk lookup, sky and block light, neighbours for non-full
  * blocks. Light only changes when the world ticks, so each block entity now reads it once per world tick and keeps the
  * value for the frames in between (a light change shows within the same tick, as before, at most 50 ms later).

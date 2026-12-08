@@ -12,7 +12,7 @@ import net.minecraft.util.math.BlockPos
 import net.minecraft.world.World
 
 /**
- * luka (2026-12-01, owner: "there's a tiny period where the piston disappears"). A piston's moving block is drawn by its
+ * luka: a piston's moving block is drawn by its
  * block entity until the move ends; then the entity goes and the block is set, but the block only shows once its section
  * has been rebuilt, which happens on a build thread unless the section is next to the camera. In between nothing was drawn.
  * The finished block is now drawn here, the same way the moving one was, until a build of its section that was snapshotted

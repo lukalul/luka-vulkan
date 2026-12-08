@@ -155,7 +155,7 @@ public abstract class TextRendererMixin implements GlyphSink {
 			this.astatine$glyphs.begin(7, DefaultVertexFormat.POSITION_TEX);
 			this.astatine$open = true;
 		}
-		// luka (2026-12-01, owner's lobby profile: this was 18 % of the game thread with signs and holograms): the four
+		// luka (2026-12-01, a lobby profile: this was 18 % of the game thread with signs and holograms): the four
 		// corners go in as one block of raw vertex data (POSITION_TEX = 5 ints a vertex) instead of vertex().texture()
 		// .nextVertex(), which looks up the format element for every value
 		int[] quad = this.astatine$quad;

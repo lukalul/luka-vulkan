@@ -71,7 +71,7 @@ public abstract class WorldRendererMixin {
 	private WorldChunk[] astatine$columns;
 
 	/*
-	 * luka (2026-12-03, owner's profile 213248, distance 20, 2,300 FPS): the entity and block entity passes walked every
+	 * luka (2026-12-03, profile 213248, distance 20, 2,300 FPS): the entity and block entity passes walked every
 	 * visible section (2,000-3,000) every frame, opening each one's entity list (AbstractCollection.isEmpty 13.7 % of the
 	 * game thread, cold memory per section) and looking each up in the block entity map (5.6 %), for 11 entities and 15
 	 * block entities. When the world has fewer of them than there are visible sections, the passes walk those instead and
@@ -387,7 +387,7 @@ public abstract class WorldRendererMixin {
 	}
 
 	/*
-	 * luka (2026-12-01, owner's lobby profile: block entities 26 % of the game thread). Vanilla hands every block entity of
+	 * luka (2026-12-01, a lobby profile: block entities 26 % of the game thread). Vanilla hands every block entity of
 	 * a visible section to the dispatcher, which looks up its light and sets the colour before finding that hoppers, flower
 	 * pots, note blocks, dispensers and furnaces have nothing to draw, and walks the class chain again each time (a missing
 	 * renderer is not remembered). Those are skipped by class now. The rest are also tested against the view: a section

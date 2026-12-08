@@ -20,7 +20,7 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * luka (2026-12-01, owner's lobby: skulls were 29 % of the block entities; 1.8.9 does this in BakedBlockEntities). Mob
+ * luka (2026-12-01, a lobby: skulls were 29 % of the block entities; 1.8.9 does this in BakedBlockEntities). Mob
  * skulls and owner-less player heads are written into their section's cutout mesh while it is captured, from the game's
  * own skull model, so they cost nothing per frame. Heads with an owner wear that player's skin and stay dynamic. The skull
  * textures join the block atlas under luka_skull: names, padded square (1.7.10 refuses non-square sprites).

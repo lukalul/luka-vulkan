@@ -128,7 +128,7 @@ namespace at {
             void markDirty(i32 minX, i32 minY, i32 minZ, i32 maxX, i32 maxY, i32 maxZ, bool important, u64 sequence);
 
             /*
-             * luka (2026-12-02, owner: "a visual 3D meshing displayer that shows what's meshed with what"): rebuilds the
+             * luka: for a 3D mesh viewer that shows what is meshed with what; rebuilds the
              * sections within `radius` of the camera once more, keeps every quad the mesher writes for them (with its
              * layer, facing group and greedy merge size), their buffer places and occluder boxes, and writes it all to
              * `path` for tools/luka/meshview.html. Any thread; started by the render thread at its next setup.

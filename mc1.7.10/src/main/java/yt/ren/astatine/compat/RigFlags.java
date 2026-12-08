@@ -5,7 +5,7 @@ import net.minecraft.client.Minecraft;
 import yt.ren.astatine.Native;
 
 /**
- * luka (2026-12-02, owner: "speed everything up"): every A/B switch of the renderer in one place, changeable while the
+ * luka: every A/B switch of the renderer in one place, changeable while the
  * game runs, so the rig compares A, B, A, B in one game instead of starting a game per setting. Each starts from its
  * ASTATINE_* environment variable as before. The rig calls {@link #set} ("callstatic yt.ren.astatine.compat.RigFlags set
  * TEXT_CACHE=0"); names it does not know here go to the native table (core/flags.h: RASTER_CULL, RASTER_BUDGET_US, SPLIT,

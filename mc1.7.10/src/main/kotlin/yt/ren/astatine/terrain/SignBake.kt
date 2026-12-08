@@ -23,7 +23,7 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * luka (2026-12-02, owner: "bake signs with text ... and rendering that as a block"; 1.8.9 does this in
+ * luka (signs with text baked into the chunk and drawn as a block; 1.8.9 does this in
  * BakedBlockEntities.signText). A sign, board and words, is written into its section's cutout mesh while the section is
  * captured (as SkullBake does for skulls), placed exactly as 1.7.10's sign renderer places them (board scale 2/3, text
  * 1/60 of that per font pixel, 0.07 out). The sign image and the game's font image join the block atlas under luka_sign:

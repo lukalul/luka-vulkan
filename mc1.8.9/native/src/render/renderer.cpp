@@ -1177,7 +1177,7 @@ namespace at {
     }
 
     /*
-     * luka (2026-12-02, owner: "buffer swapping is 100% a bottleneck"). A frame used to go to the GPU in one submission
+     * luka: waiting for the window image was a bottleneck. A frame used to go to the GPU in one submission
      * that waits for the window image (at colour output), so none of its drawing could start until the screen gave an
      * image back: at thousands of frames a second the GPU sat idle about 190 us a frame while busy 71. Now, just before
      * the window image is first asked for, everything recorded so far is sent on its own, with no wait; the rest of the

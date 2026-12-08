@@ -139,7 +139,7 @@ object BakedBlockEntities {
                 newSigns[16 + f] = id(model(wall, sprite, signTransform(-angle, wall = true)))
             }
         }
-        // luka (2026-12-01, owner's lobby: skulls were 29 % of the block entities): mob skulls and owner-less player heads
+        // luka (2026-12-01, a lobby: skulls were 29 % of the block entities): mob skulls and owner-less player heads
         val newSkulls = Array(5) { IntArray(20) { NOT_BAKED } }
         val mobHead = SkullModel(0, 0, 64, 32)
         val humanHead = HumanoidSkullModel()
@@ -181,8 +181,8 @@ object BakedBlockEntities {
     // ---- sign text in the chunk (2026-12-02) ----
 
     /*
-     * luka (2026-12-02, owner: "bake signs with text by putting the text texture on top of the sign texture and rendering
-     * that as a block"): the game's font image is in the block atlas, and a sign's words become quads of the chunk mesh
+     * luka: signs with text are baked by putting the text texture on top of the sign texture and rendering
+     * that as a block: the game's font image is in the block atlas, and a sign's words become quads of the chunk mesh
      * (cutout pass, the sign's light), placed exactly as the sign renderer places them. Only text the plain font draws the
      * same way every frame: printable ASCII, colours, bold and italic. Unicode font, right-to-left mode, random (§k),
      * underlined or struck-through text, and anything the width check disagrees with (a mod changing the text as it is

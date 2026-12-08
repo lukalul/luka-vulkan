@@ -14,7 +14,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import yt.ren.astatine.compat.GLCompat;
 
 /*
- * luka (2026-12-02, owner: "sign text LODs based on the character length, to avoid quad overdraw"; as on 1.8.9): when a
+ * luka (sign text LODs based on the character length, to avoid quad overdraw; as on 1.8.9): when a
  * letter on a sign comes out under ASTATINE_SIGN_LOD_PX screen pixels (default 2.5, from the distance, the window height
  * and the field of view), each line is one bar as wide as its text, in its first colour at about the share of a cell a
  * letter covers, instead of a quad per letter. ASTATINE_SIGN_LOD=off draws the letters always.

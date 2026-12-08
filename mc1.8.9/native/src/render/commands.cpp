@@ -18,8 +18,8 @@
 
 namespace {
     /*
-     * luka (2026-12-02, reports HK2FRDWK / WX7PAY4F: Intel Arc, three exits with code 1 on joining a server and no reason
-     * anywhere in the report): the game ends at once after a render-thread failure, so the reason only reached the
+     * luka (Intel Arc: the game exited with code 1 on joining a server and no reason
+     * anywhere in the logs): the game ends at once after a render-thread failure, so the reason only reached the
      * console, which SEND LOGS did not include. It is also written as a crash report in the game folder (the working
      * directory), which SEND LOGS includes and the launcher reads to explain the crash.
      */
@@ -151,7 +151,7 @@ namespace at {
     }
 
     /*
-     * luka (2026-12-01, owner's list: a Reflex-style mode). Called by the game before it reads input for a frame: waits
+     * luka: a Reflex-style mode. Called by the game before it reads input for a frame: waits
      * until every queued command has run and the GPU has finished the last frame, so the frame about to be made starts
      * from input read with nothing in front of it. Costs frame rate whenever the GPU or the render thread is the slow
      * side (they no longer overlap with the game); with a frame cap it costs nothing that the cap was not already taking.

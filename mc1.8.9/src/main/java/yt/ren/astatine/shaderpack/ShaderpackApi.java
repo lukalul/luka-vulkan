@@ -77,8 +77,8 @@ public final class ShaderpackApi {
 	 */
 	/**
 	 * luka: why shader packs cannot be used on this system, or null. Linux was blocked until 2.1.23 (the 1.8.0 Linux
-	 * library predated the shader pack fixes); the library has been rebuilt since and packs work there (owner checked
-	 * on CachyOS, 2026-12-06), so nothing is blocked now. Kept for luka's Shaders screen, which asks.
+	 * library predated the shader pack fixes); the library has been rebuilt since and packs work there,
+	 * so nothing is blocked now. Kept for luka's Shaders screen, which asks.
 	 */
 	public static String unsupportedHere() {
 		return null;
