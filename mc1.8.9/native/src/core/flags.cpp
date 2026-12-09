@@ -43,8 +43,18 @@ namespace at::flags {
                     return v ? std::max(std::atoi(v), 1) : 1;
                 }
                 case PRESENT_DEFER: {
+                    // Windows only by default (2026-12-09): it was measured there, where the screen gives a window
+                    // image back ~190 us after showing it. Its fence path makes the CPU wait for that image every
+                    // frame, and on Linux (NVIDIA) frame rates dropped with the build that first brought it there.
+                    // Linux keeps the plain acquire, where only the GPU waits. ASTATINE_PRESENT_DEFER=1 or 0 forces it.
                     const char *v = env("ASTATINE_PRESENT_DEFER");
-                    return v && std::strcmp(v, "0") == 0 ? 0 : 1;
+                    if (v && std::strcmp(v, "0") == 0) return 0;
+                    if (v && *v) return 1;
+#ifdef _WIN32
+                    return 1;
+#else
+                    return 0;
+#endif
                 }
                 default: return 0;
             }
