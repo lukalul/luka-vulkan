@@ -54,10 +54,13 @@ namespace at::terrain {
         bool urgent = false;
         u64 sequence = 0;
         u32 units = 1;
+        bool leafPairs = false; // luka (2026-12-09): has leaf faces that touch other leaves (far-leaves rule)
+        bool farLeaves = false; // built with those faces left out
+        bool hasLeaves = false; // has leaf blocks (LEAF_CULL)
     };
 
     std::unique_ptr<MeshResult> mesh(const Tables &tables, const Snapshot &snapshot, float cameraX, float cameraY,
-                                     float cameraZ, bool dump = false);
+                                     float cameraZ, bool dump = false, bool farLeaves = false);
 
     void sortQuads(std::vector<Vertex> &vertices, std::vector<float> &centroids, float cameraX, float cameraY,
                    float cameraZ, u32 units);

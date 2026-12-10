@@ -23,13 +23,14 @@ public abstract class AbstractTextureMixin implements TextureHolder {
 	private int astatine$registeredName = -1;
 
 	// luka: mods that bind by int name (GlStateManager.bindTexture(texture.getGlId())) need the name mapped to this texture
-	@Inject(method = "getGlId", at = @At("RETURN"))
-	private void astatine$register(org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<Integer> callback) {
-		int name = callback.getReturnValueI();
+	// (every texture bind asks for the name: the return value is read without a callback object)
+	@com.llamalad7.mixinextras.injector.ModifyReturnValue(method = "getGlId", at = @At("RETURN"))
+	private int astatine$register(int name) {
 		if (name != this.astatine$registeredName) {
 			this.astatine$registeredName = name;
 			yt.ren.astatine.compat.TextureNames.put(name, this.astatine$texture);
 		}
+		return name;
 	}
 
 	@Inject(method = "clearGlId", at = @At("HEAD"))

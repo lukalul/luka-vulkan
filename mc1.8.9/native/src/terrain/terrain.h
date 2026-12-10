@@ -100,6 +100,9 @@ namespace at {
             SectionLayer layers[LAYERS];
             u32 frame = 0;
             u64 dirtySequence = 0;
+            bool leafPairs = false; // luka (2026-12-09): far-leaves rule, see Terrain::checkLeaves
+            bool farLeaves = false;
+            bool hasLeaves = false;
         };
 
         struct SetupParameters {
@@ -304,6 +307,8 @@ namespace at {
             u64 graphVersion = 1;
             u64 submittedVersion = 0;
             i32 submittedX = INT32_MIN, submittedY = INT32_MIN, submittedZ = INT32_MIN;
+            i32 leafX = INT32_MIN, leafZ = INT32_MIN, leafDistance = -1, leafCull = -1; // luka (2026-12-09): checkLeaves
+            void checkLeaves(i32 originX, i32 originZ);
             bool submittedSmart = true;
             bool listDirty = true;
             std::unique_ptr<CullResult> cullResult;

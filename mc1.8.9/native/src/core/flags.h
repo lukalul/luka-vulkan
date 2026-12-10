@@ -18,6 +18,9 @@ namespace at::flags {
         PRESENT_EVERY,    // ASTATINE_PRESENT_EVERY: diagnostic, show only every Nth frame (default 1)
         PRESENT_DEFER,    // ASTATINE_PRESENT_DEFER: 1 = a fast frame whose window image is not free yet is not shown (default)
         FAIL_PICTURES,    // rig test: the next N pictures of 512x512 or more made for mods fail as if the PC were out of memory
+        LEAF_CULL,        // ASTATINE_LEAF_CULL: 1 = leaf faces get the normal face test (default), 0 = all drawn as before
+        FAR_GRASS,        // ASTATINE_FAR_GRASS: 1 = past LEAF_LOD, greedy-meshed blocks with random variants use the first (default)
+        LEAF_LOD,         // ASTATINE_LEAF_LOD: sections from the camera where leaves stop drawing faces between leaves (default 8, 0 off)
         COUNT
     };
 

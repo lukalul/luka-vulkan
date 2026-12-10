@@ -10,8 +10,12 @@ import yt.ren.astatine.shaderpack.Shaderpacks;
 
 @Mixin(EndermanEyesLayer.class)
 public abstract class EndermanEyesLayerMixin {
-	@Inject(method = "render", at = @At("HEAD"))
+	@Inject(method = "render", at = @At("HEAD"), cancellable = true)
 	private void astatine$beginSpecialProgram(CallbackInfo callback) {
+		if (Shaderpacks.skipInShadow()) {
+			callback.cancel();
+			return;
+		}
 		Shaderpacks.beginSpecial(ProgramId.SpiderEyes);
 	}
 

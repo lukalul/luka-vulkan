@@ -28,6 +28,7 @@ object TerrainRenderer {
     private const val MIN_BUDGET_NANOS = 500_000L
     private const val MAX_BUDGET_NANOS = 6_000_000L
     private const val SCHEDULE_ENTRIES = 256
+    private const val GREEDY_ALLOWED = false
     private const val TRANSLUCENT_SORTS = 15
 
     private val scheduled = Memory.allocate(SCHEDULE_ENTRIES * 5 * 4L)
@@ -146,7 +147,8 @@ object TerrainRenderer {
         greedyCheckedAt = now
         // luka (2026-12-02): off unless -Dluka.greedyMeshing=true. It never gained FPS (the game is not vertex-bound), and
         // merged faces cost GPU time: the 1.7.10 rig's solid terrain took 40.5 us per frame with it, 34.5 without (live 34.5)
-        val wanted = System.getProperty("luka.fullbright") == "true" && System.getProperty("luka.greedyMeshing") == "true" &&
+        // luka (2026-12-10): off on 1.7.10, it measured slower here (merged faces cost more per pixel than they save)
+        val wanted = GREEDY_ALLOWED && System.getProperty("luka.fullbright") == "true" && System.getProperty("luka.greedyMeshing") == "true" &&
             !Shaderpacks.isActive() && Native.terrainGreedyPossible()
         if (wanted == greedyOn) return false
         greedyOn = wanted

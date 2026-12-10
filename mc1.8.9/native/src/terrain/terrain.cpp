@@ -594,6 +594,7 @@ namespace at::terrain {
         i32 originZ = floorDiv(floorToInt(cameraZ), 16);
         bool smart = parameters.smartCull && !(parameters.spectator && parameters.cameraInOpaque);
 
+        checkLeaves(originX, originZ);
         acceptCull(culler.take(false));
         bool stale = originX != submittedX || originY != submittedY || originZ != submittedZ ||
                      smart != submittedSmart || graphVersion != submittedVersion;
@@ -879,6 +880,41 @@ namespace at::terrain {
         }
     }
 
+    /**
+     * luka (2026-12-09): far-leaves rule (flag LEAF_LOD, in sections; 0 = off). Sections at least that far from the
+     * camera are built without the leaf faces that touch other leaves (mesher.cpp, faceVisible). When the camera enters
+     * another section column, sections with such faces that are now on the other side of the line are rebuilt: a far one
+     * once it is two sections inside, a near one once it is one section outside, so walking along the line rebuilds nothing.
+     */
+    void Terrain::checkLeaves(i32 originX, i32 originZ) {
+        i32 distance = flags::get(flags::LEAF_LOD);
+        i32 cull = flags::get(flags::LEAF_CULL) | flags::get(flags::FAR_GRASS) << 1;
+        if (cull != leafCull) {
+            leafCull = cull;
+            for (Section &section: sections) {
+                if (!section.valid || !section.compiled || !(section.hasLeaves || section.leafPairs)) continue;
+                section.version++;
+                section.dirty = true;
+                refresh(section);
+            }
+        }
+        if (originX == leafX && originZ == leafZ && distance == leafDistance) return;
+        bool exact = distance != leafDistance;
+        leafX = originX;
+        leafZ = originZ;
+        leafDistance = distance;
+        for (Section &section: sections) {
+            if (!section.valid || !section.compiled || !section.leafPairs) continue;
+            i32 away = std::max(std::abs(section.x - originX), std::abs(section.z - originZ));
+            bool want = distance > 0 && away >= distance;
+            if (want == section.farLeaves) continue;
+            if (!exact && (section.farLeaves ? away > distance - 2 : away < distance + 1)) continue;
+            section.version++;
+            section.dirty = true;
+            refresh(section);
+        }
+    }
+
     void Terrain::releaseSnapshot(Snapshot *snapshot) {
         snapshot->dropClones();
         std::lock_guard guard(snapshotsLock);
@@ -900,7 +936,10 @@ namespace at::terrain {
         if (current) {
             bool dump = dumpActive.load(std::memory_order_acquire) && std::abs(snapshot->sectionX - dumpX) <= dumpRadius &&
                         std::abs(snapshot->sectionY - dumpY) <= dumpRadius && std::abs(snapshot->sectionZ - dumpZ) <= dumpRadius;
-            result = mesh(*current, *snapshot, camera[0], camera[1], camera[2], dump);
+            i32 leafDistanceNow = flags::get(flags::LEAF_LOD);
+            i32 away = std::max(std::abs(snapshot->sectionX - floorDiv(floorToInt(camera[0]), 16)),
+                                std::abs(snapshot->sectionZ - floorDiv(floorToInt(camera[2]), 16)));
+            result = mesh(*current, *snapshot, camera[0], camera[1], camera[2], dump, leafDistanceNow > 0 && away >= leafDistanceNow);
             u32 units = current->vertexUnits;
             result->units = units;
             i32 slotSize = buildSize.load(std::memory_order_relaxed);
@@ -1086,6 +1125,9 @@ namespace at::terrain {
         if (!section->opaque) section->opaque = std::make_unique<OpaqueMask>();
         *section->opaque = result.opaque;
         section->occluders = std::move(result.occluders);
+        section->leafPairs = result.leafPairs;
+        section->farLeaves = result.farLeaves;
+        section->hasLeaves = result.hasLeaves;
         section->dirty = section->version != section->builtVersion;
         refresh(*section);
         if (result.dump && dumpActive.load(std::memory_order_relaxed)) collectMeshDump(*section, slot, result);
@@ -1621,10 +1663,12 @@ namespace at::terrain {
     }
 
     std::string Terrain::debug() const {
-        u32 total = 0, compiled = 0, dirty = 0, building = 0;
+        u32 total = 0, compiled = 0, dirty = 0, building = 0, leafy = 0, far = 0;
         for (const Section &section: sections) {
             if (!section.valid) continue;
             total++;
+            if (section.leafPairs) leafy++;
+            if (section.farLeaves) far++;
             if (section.compiled) compiled++;
             if (section.dirty) dirty++;
             if (section.building) building++;
@@ -1636,8 +1680,8 @@ namespace at::terrain {
             for (const SectionLayer &layer: section->layers) any |= layer.vertices > 0;
             if (any) rendered++;
         }
-        return log::format("C: %u/%u,%u D: %d, B: %u, Q: %u, M: %lluMB, V: %lluk", rendered, total, compiled, viewDistance, building, dirty,
+        return log::format("C: %u/%u,%u D: %d, B: %u, Q: %u, M: %lluMB, V: %lluk, L: %u/%u", rendered, total, compiled, viewDistance, building, dirty,
                            arena->usedVertices() * arenaUnits * sizeof(Vertex) >> 20,
-                           static_cast<unsigned long long>(arena->usedVertices() / 1000));
+                           static_cast<unsigned long long>(arena->usedVertices() / 1000), far, leafy);
     }
 } // namespace at::terrain

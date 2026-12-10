@@ -22,19 +22,33 @@ object ItemMeshes {
 
     private const val MAX_MESHES = 2048
 
+    /** The meshes of one model: keys and meshes side by side, found by a short scan (no boxed keys). */
     private class Entry(val tinted: Boolean) {
-        val meshes = HashMap<Long, Long>(4)
+        var keys = LongArray(2)
+        var meshes = LongArray(2)
+        var size = 0
     }
 
     private val entries = IdentityHashMap<BakedModel, Entry>()
     private var count = 0
 
+    /** The model asked for last: [key] and [find] ask for the same one back to back for every item drawn. */
+    private var lastModel: BakedModel? = null
+    private var lastEntry: Entry? = null
+
     @JvmField
     val builder = BufferBuilder(1 shl 18)
 
-    private fun entry(model: BakedModel): Entry = entries.getOrPut(model) {
-        val tinted = Direction.entries.any { face -> model.getQuads(face).any { it.hasTint() } } || model.quads.any { it.hasTint() }
-        Entry(tinted)
+    private fun entry(model: BakedModel): Entry {
+        val last = lastEntry
+        if (model === lastModel && last != null) return last
+        val entry = entries.getOrPut(model) {
+            val tinted = Direction.entries.any { face -> model.getQuads(face).any { it.hasTint() } } || model.quads.any { it.hasTint() }
+            Entry(tinted)
+        }
+        lastModel = model
+        lastEntry = entry
+        return entry
     }
 
     /**
@@ -50,20 +64,41 @@ object ItemMeshes {
 
     /** The mesh for this model and key, or [NONE] if it has not been built. */
     @JvmStatic
-    fun find(model: BakedModel, key: Long): Long = entry(model).meshes[key] ?: NONE
+    fun find(model: BakedModel, key: Long): Long {
+        val entry = entry(model)
+        val keys = entry.keys
+        for (i in 0 until entry.size) if (keys[i] == key) return entry.meshes[i]
+        return NONE
+    }
 
     @JvmStatic
     fun store(model: BakedModel, key: Long, mesh: Long) {
         if (count >= MAX_MESHES) clear()
-        entry(model).meshes[key] = mesh
+        val entry = entry(model)
+        for (i in 0 until entry.size) {
+            if (entry.keys[i] == key) {
+                GL.releaseMesh(entry.meshes[i])
+                entry.meshes[i] = mesh
+                return
+            }
+        }
+        if (entry.size == entry.keys.size) {
+            entry.keys = entry.keys.copyOf(entry.size * 2)
+            entry.meshes = entry.meshes.copyOf(entry.size * 2)
+        }
+        entry.keys[entry.size] = key
+        entry.meshes[entry.size] = mesh
+        entry.size++
         count++
     }
 
     /** Models are rebuilt on a resource reload, so the old meshes can never be reached again. */
     @JvmStatic
     fun clear() {
-        for (entry in entries.values) for (mesh in entry.meshes.values) GL.releaseMesh(mesh)
+        for (entry in entries.values) for (i in 0 until entry.size) GL.releaseMesh(entry.meshes[i])
         entries.clear()
         count = 0
+        lastModel = null
+        lastEntry = null
     }
 }

@@ -36,6 +36,7 @@ object TerrainTables {
     private const val SLAB = 32
     private const val AIR = 64
     private const val SOLID_MATERIAL = 128
+    private const val LEAVES = 256 // luka (2026-12-09): see the mesher's far-leaves rule
 
     private const val BLOCK_INFO_SIZE = 16L
 
@@ -109,6 +110,7 @@ object TerrainTables {
                 if (block is SlabBlock) native = native or SLAB
                 if (material == Material.AIR) native = native or AIR
                 if (material.isSolid) native = native or SOLID_MATERIAL
+                if (block is net.minecraft.block.AbstractLeavesBlock) native = native or LEAVES
                 val model = states[state] ?: 0
                 Memory.putInt(at, native)
                 Memory.putInt(at + 4, model)

@@ -1,4 +1,5 @@
 #include "terrain/mesher.h"
+#include "core/flags.h"
 #include "terrain/raster.h"
 
 #include "terrain/snapshot.h"
@@ -654,10 +655,41 @@ namespace at::terrain {
             }
 
             [[nodiscard]] bool faceVisible(int x, int y, int z, int index, const BlockInfo &block, int face) const {
-                if (snapshot.overrides[index] & Snapshot::FACES) return (snapshot.faces[index] >> face) & 1;
-                if ((block.insetFaces >> face) & 1) return true;
                 const int *offset = OFFSETS[face];
-                return !has(x + offset[0], y + offset[1], z + offset[2], OPAQUE);
+                if (snapshot.overrides[index] & Snapshot::FACES) {
+                    // leaves come here: Java asked the block (shouldRenderFace) for its faces
+                    if (!((snapshot.faces[index] >> face) & 1)) return false;
+                } else {
+                    if ((block.insetFaces >> face) & 1) return true;
+                    if (has(x + offset[0], y + offset[1], z + offset[2], OPAQUE)) return false;
+                }
+                // luka (2026-12-09): far away, a leaf face that touches another leaf block is left out. Those faces are
+                // only seen through the holes of the leaves in front, which are under a pixel or two at that distance.
+                if ((block.flags & LEAVES) && has(x + offset[0], y + offset[1], z + offset[2], LEAVES)) {
+                    leafPairs = true;
+                    return !farLeaves;
+                }
+                return true;
+            }
+
+            bool farLeaves = false;
+            mutable bool leafPairs = false;
+            bool hasLeaves = false;
+            /*
+             * luka (2026-12-09): the 1.8.9 leaves model gives its six faces no cull side, so every leaf face was drawn,
+             * against stone or other leaves too and in Fast graphics. Faces of leaf blocks that lie on the block's edge
+             * now get the same test as any other face (faceVisible: what the block itself answers, plus the far rule).
+             * Flag LEAF_CULL (default on).
+             */
+            const bool leafCull = flags::get(flags::LEAF_CULL) != 0;
+            const bool farGrassOn = flags::get(flags::FAR_GRASS) != 0;
+            bool farGrass = false; // set with farLeaves: this section is past the far line and FAR_GRASS is on
+
+            [[nodiscard]] static bool onBoundary(const Quad &quad) {
+                if (quad.face >= 6) return false;
+                static constexpr int AXIS[6] = {1, 1, 2, 2, 0, 0}; // down, up, north, south, west, east
+                int axis = AXIS[quad.face];
+                return (quad.face & 1) ? quad.min[axis] >= 0.999f : quad.max[axis] <= 0.001f;
             }
 
             void renderModel(int x, int y, int z, int index, const BlockInfo &block) {
@@ -667,7 +699,11 @@ namespace at::terrain {
                 i32 worldX = snapshot.sectionX * 16 + x, worldY = baseY + y, worldZ = snapshot.sectionZ * 16 + z;
                 if (model->weighted && model->entryCount > 0) {
                     u32 child;
-                    if (tables.alternatives && model->totalWeight > 0) {
+                    // luka (2026-12-10): far away and greedy-meshed, blocks with random variants (grass tops turned at random)
+                    // take their first variant, so neighbours can merge; a grass top is a few pixels wide there. Flag FAR_GRASS.
+                    bool fixedVariant = greedy && farGrass && model->totalWeight > 0 && tables.alternatives;
+                    if (greedy && model->totalWeight > 0 && tables.alternatives) leafPairs = true; // looks depend on distance
+                    if (tables.alternatives && model->totalWeight > 0 && !fixedVariant) {
                         i32 seed = static_cast<i32>(positionHash(worldX, worldY, worldZ)) >> 16;
                         i32 remaining = std::abs(seed) % model->totalWeight;
                         child = tables.entries[model->entryBegin].model;
@@ -704,6 +740,7 @@ namespace at::terrain {
                 auto originZ = static_cast<float>(static_cast<double>(z) + offsetZ);
                 u32 layer = block.layer;
                 bool cube = block.flags & FULL_CUBE;
+                if (block.flags & LEAVES) hasLeaves = true;
 
                 for (int face = 0; face < 7; face++) {
                     u32 begin = model->begin[face], end = model->begin[face + 1];
@@ -716,6 +753,8 @@ namespace at::terrain {
                     }
                     for (u32 q = begin; q < end; q++) {
                         const Quad &quad = tables.quads[q];
+                        if (leafCull && face == 6 && (block.flags & LEAVES) && onBoundary(quad) &&
+                            !faceVisible(x, y, z, index, block, quad.face)) continue;
                         float position[4][3];
                         for (int vertex = 0; vertex < 4; vertex++) {
                             position[vertex][0] = originX + quad.position[vertex][0];
@@ -1118,7 +1157,7 @@ namespace at::terrain {
     }
 
     std::unique_ptr<MeshResult> mesh(const Tables &tables, const Snapshot &snapshot, float cameraX, float cameraY,
-                                     float cameraZ, bool dump) {
+                                     float cameraZ, bool dump, bool farLeaves) {
         thread_local std::unique_ptr<Scratch> scratchStorage;
         if (!scratchStorage) scratchStorage = std::make_unique<Scratch>();
         Scratch &scratch = *scratchStorage;
@@ -1140,8 +1179,13 @@ namespace at::terrain {
             result->dump = std::make_shared<std::vector<DumpQuad> >();
             builder.dump = result->dump.get();
         }
+        builder.farLeaves = farLeaves;
+        builder.farGrass = farLeaves && builder.farGrassOn;
         builder.build(*result);
         result->empty = builder.empty;
+        result->leafPairs = builder.leafPairs;
+        result->hasLeaves = builder.hasLeaves;
+        result->farLeaves = farLeaves && builder.leafPairs; // "far": leaf faces and grass variants (FAR_GRASS)
         result->occluders = findOccluders(result->opaque);
 
         for (u32 layer = 0; layer < LAYERS; layer++) {

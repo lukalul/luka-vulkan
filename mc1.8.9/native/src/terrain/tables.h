@@ -21,6 +21,7 @@ namespace at::terrain {
         SLAB = 32,
         AIR = 64,
         SOLID_MATERIAL = 128,
+        LEAVES = 256, // luka (2026-12-09): see-through leaves (fancy graphics)
     };
 
     enum RenderType : u8 { INVISIBLE = 0, LIQUID = 1, ENTITY = 2, MODEL = 3 };

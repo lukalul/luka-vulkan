@@ -10,8 +10,12 @@ import yt.ren.astatine.shaderpack.Shaderpacks;
 
 @Mixin(AbstractArmorLayer.class)
 public abstract class ArmorLayerGlintMixin {
-	@Inject(method = "renderEnchantmentGlint", at = @At("HEAD"))
+	@Inject(method = "renderEnchantmentGlint", at = @At("HEAD"), cancellable = true)
 	private void astatine$beginSpecialProgram(CallbackInfo callback) {
+		if (Shaderpacks.skipInShadow()) {
+			callback.cancel();
+			return;
+		}
 		Shaderpacks.beginSpecial(ProgramId.ArmorGlint);
 	}
 

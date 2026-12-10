@@ -20,8 +20,12 @@ public abstract class ItemRendererMixin {
 		}
 	}
 
-	@Inject(method = "renderEnchantmentGlint", at = @At("HEAD"))
+	@Inject(method = "renderEnchantmentGlint", at = @At("HEAD"), cancellable = true)
 	private void astatine$beginGlint(BakedModel model, CallbackInfo callback) {
+		if (Shaderpacks.skipInShadow()) {
+			callback.cancel();
+			return;
+		}
 		Shaderpacks.beginSpecial(ProgramId.ArmorGlint);
 	}
 

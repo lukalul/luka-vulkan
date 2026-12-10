@@ -279,6 +279,15 @@ public class Shaderpacks {
 		return ShadowRenderingState.areShadowsCurrentlyBeingRendered();
 	}
 
+	/**
+	 * luka (2026-12-09): true while the shadow map is drawn and colour-only details are left out of it. Glint, mob eye glow
+	 * and sign text sit on (or exactly at) a surface that is drawn anyway and do not change its depth, so the shadow is
+	 * the same without them. Switch: RigFlags.SHADOW_SKIP / ASTATINE_SHADOW_SKIP.
+	 */
+	public static boolean skipInShadow() {
+		return yt.ren.astatine.compat.RigFlags.SHADOW_SKIP && ShadowRenderingState.areShadowsCurrentlyBeingRendered();
+	}
+
 	public static float sunPathRotation() {
 		var pipeline = pipeline();
 		return pipeline != null ? pipeline.getSunPathRotation() : 0.0f;

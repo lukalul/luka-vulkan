@@ -57,6 +57,8 @@ public abstract class SignRendererMixin extends net.minecraft.client.render.bloc
 	@Redirect(method = "render(Lnet/minecraft/block/entity/SignBlockEntity;DDDFI)V", at = @At(value = "INVOKE",
 		target = "Lnet/minecraft/client/render/TextRenderer;draw(Ljava/lang/String;III)I"))
 	private int astatine$drawLine(TextRenderer renderer, String text, int x, int y, int color) {
+		// luka (2026-12-09): no text in a shader pack's shadow map (drawn without depth writes: it cannot change a shadow)
+		if (yt.ren.astatine.shaderpack.Shaderpacks.skipInShadow()) return x;
 		if (!this.astatine$lod || text == null || text.isEmpty()) return renderer.draw(text, x, y, color);
 		int width = renderer.getWidth(text);
 		if (width <= 0) return x;
