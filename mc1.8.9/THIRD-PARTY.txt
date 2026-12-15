@@ -11,6 +11,11 @@ Ithaka Digraph (Odysseus Software GmbH)
   Files: src/vendored/java/de/odysseus/**
   License: Apache License 2.0; see third_party_licenses/Apache-2.0.txt.
 
+Bundled in the jar for macOS (natives/macos-*/libMoltenVK.dylib), from the Vulkan SDK:
+
+MoltenVK (https://github.com/KhronosGroup/MoltenVK), Copyright (c) 2015-2025 The Brenwill Workshop Ltd.
+  License: Apache License 2.0; see third_party_licenses/Apache-2.0.txt.
+
 Bundled in the jar (META-INF/jars) for shader packs:
 
 glsl-transformer (https://github.com/IrisShaders/glsl-transformer)

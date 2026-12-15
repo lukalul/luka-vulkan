@@ -20,6 +20,7 @@ jobs:
       fail-fast: false
       matrix:
         tree: [mc1.8.9, mc1.7.10]
+        platform: [macos-arm64, macos-x64]
         include:
           - platform: macos-arm64
             os: macos-15
@@ -63,6 +64,13 @@ jobs:
 
       - name: Build
         run: cmake --build build/native --parallel 2>&1 | tee build.log; exit ${PIPESTATUS[0]}
+
+      - name: MoltenVK
+        run: |
+          mvk=$(find "$VULKAN_SDK" "$VULKAN_SDK/.." -name libMoltenVK.dylib -path "*lib*" 2>/dev/null | grep -v xcframework | head -1)
+          echo "MoltenVK: $mvk"; test -n "$mvk"
+          cp "$mvk" build/natives/${{ matrix.platform }}/libMoltenVK.dylib
+          lipo -info build/natives/${{ matrix.platform }}/libMoltenVK.dylib
 
       - name: Check
         run: |
