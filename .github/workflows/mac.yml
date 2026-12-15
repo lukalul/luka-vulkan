@@ -63,7 +63,7 @@ jobs:
             -DFETCHCONTENT_SOURCE_DIR_GLSLANG="$PWD/.deps/glslang"
 
       - name: Build
-        run: cmake --build build/native --parallel 2>&1 | tee build.log; exit ${PIPESTATUS[0]}
+        run: cmake --build build/native --parallel -- -k 0 2>&1 | tee build.log; exit ${PIPESTATUS[0]}
 
       - name: MoltenVK
         run: |

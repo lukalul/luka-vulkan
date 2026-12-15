@@ -2,6 +2,7 @@ package yt.ren.astatine
 
 import net.fabricmc.loader.api.FabricLoader
 import java.nio.file.Files
+import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 
 object NativeLoader {
@@ -17,16 +18,32 @@ object NativeLoader {
         val resource = "/natives/$platform/$name"
         val bytes = NativeLoader::class.java.getResourceAsStream(resource)?.use { it.readBytes() }
             ?: throw UnsatisfiedLinkError("Astatine has no native renderer for $platform ($resource)")
+        System.load(write(name, bytes).toAbsolutePath().toString())
+        loaded = true
+    }
+
+    /**
+     * luka: writes another library bundled for this platform (macOS: MoltenVK) into the same folder and returns its path,
+     * or null when the jar has none for this platform.
+     */
+    @JvmStatic
+    @Synchronized
+    fun extract(fileName: String): Path? {
+        val bytes = NativeLoader::class.java.getResourceAsStream("/natives/${os()}-${arch()}/$fileName")?.use { it.readBytes() }
+            ?: return null
+        return write(fileName, bytes)
+    }
+
+    private fun write(fileName: String, bytes: ByteArray): Path {
         val directory = FabricLoader.getInstance().gameDir.resolve("astatine").resolve("natives")
         Files.createDirectories(directory)
-        val target = directory.resolve(name)
+        val target = directory.resolve(fileName)
         if (!Files.exists(target) || !Files.readAllBytes(target).contentEquals(bytes)) {
             val temporary = Files.createTempFile(directory, "astatine", ".tmp")
             Files.write(temporary, bytes)
             Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
         }
-        System.load(target.toAbsolutePath().toString())
-        loaded = true
+        return target
     }
 
     private fun os(): String {

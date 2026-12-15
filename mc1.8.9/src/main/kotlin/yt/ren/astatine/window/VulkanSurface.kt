@@ -81,9 +81,11 @@ class VulkanSurface : GpuSurface {
     private fun locateVulkanLibrary() {
         if (!System.getProperty("os.name").startsWith("Mac")) return
         if (SDL_GetHint(SDL_HINT_VULKAN_LIBRARY) != null) return
-        val library = sequenceOf("/opt/homebrew/lib", "/usr/local/lib")
-            .map { Path.of(it, "libvulkan.1.dylib") }
-            .firstOrNull { Files.exists(it) } ?: return
+        // luka: the jar carries MoltenVK (Vulkan over Metal), so no Vulkan install is needed; a Homebrew loader is the fallback
+        val library = yt.ren.astatine.NativeLoader.extract("libMoltenVK.dylib")
+            ?: sequenceOf("/opt/homebrew/lib", "/usr/local/lib")
+                .map { Path.of(it, "libvulkan.1.dylib") }
+                .firstOrNull { Files.exists(it) } ?: return
         SDL_SetHint(SDL_HINT_VULKAN_LIBRARY, library.toString())
     }
 
