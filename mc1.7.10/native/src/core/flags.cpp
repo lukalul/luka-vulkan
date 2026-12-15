@@ -7,7 +7,7 @@
 
 namespace at::flags {
     namespace {
-        const char *const NAMES[COUNT] = {"RASTER_CULL", "RASTER_BUDGET_US", "SPLIT", "DIRECT", "NEAR_FIRST", "PRESENT_EVERY", "PRESENT_DEFER", "FAIL_PICTURES"};
+        const char *const NAMES[COUNT] = {"RASTER_CULL", "RASTER_BUDGET_US", "SPLIT", "DIRECT", "NEAR_FIRST", "PRESENT_EVERY", "PRESENT_DEFER", "FAIL_PICTURES", "PRESENT_GAP_US"};
 
         int initial(Id id) {
             auto env = [](const char *name) -> const char * { return std::getenv(name); };
@@ -55,6 +55,15 @@ namespace at::flags {
 #else
                     return 0;
 #endif
+                }
+                case PRESENT_GAP_US: {
+                    // Windows charges every shown frame ~150-300 us on the GPU queue (windowed present), so above a
+                    // few thousand FPS showing every frame becomes the frame rate's ceiling (~5,000). Frames are still
+                    // drawn at full speed; only the newest one in each gap reaches the screen. Capped below
+                    // MAX_UNSHOWN_NANOS. 0 = every frame the window gives an image for is shown, as before.
+                    const char *v = env("ASTATINE_PRESENT_GAP_US");
+                    if (!v || !*v) return 1000;
+                    return std::clamp(std::atoi(v), 0, 1500);
                 }
                 default: return 0;
             }

@@ -396,6 +396,13 @@ namespace at {
     // thousand frames a second that copy is a sixth of the GPU's frame, so while the picture is the size of the
     // window and nobody reads it, the game's drawing goes straight into the window and the copy is dropped.
     // Decided once per frame, here, from what the frame that just ended did.
+    bool Renderer::presentGapActive() const {
+        const u64 gap = static_cast<u64>(flags::get(flags::PRESENT_GAP_US)) * 1000ull;
+        return gap && flags::get(flags::PRESENT_DEFER) && frameNanos && frameNanos < gap &&
+               frameNanos < PRESENT_DEFER_NANOS && !surface->vsyncEnabled() &&
+               !replayRendering.load(std::memory_order_relaxed);
+    }
+
     void Renderer::updateDirect() {
         Framebuffer *next = directNext;
         directNext = nullptr;
@@ -409,6 +416,8 @@ namespace at {
             if (frameNanos && frameNanos < PRESENT_DEFER_NANOS && flags::get(flags::PRESENT_DEFER))
                 directHold = std::max(directHold, 240u);
         }
+        // luka: frames that go unshown by the present gap need their world in their own picture, as above
+        if (presentGapActive()) directHold = std::max(directHold, 240u);
         if (directHold) {
             directHold--;
             next = nullptr;
@@ -1336,6 +1345,9 @@ namespace at {
         // never while drawing straight into the window: the world would already be in the image that is not shown
         surface->mayDefer = frameNanos && frameNanos < PRESENT_DEFER_NANOS && !direct &&
                             prof::now() - lastShown < MAX_UNSHOWN_NANOS;
+        // luka: at most one shown frame per PRESENT_GAP_US while frames are fast (see core/flags.cpp)
+        surface->paceHold = surface->mayDefer && presentGapActive() &&
+                            prof::now() - lastShown < static_cast<u64>(flags::get(flags::PRESENT_GAP_US)) * 1000ull;
         VkCommandBufferBeginInfo info{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         check(vkBeginCommandBuffer(setup, &info), "vkBeginCommandBuffer");

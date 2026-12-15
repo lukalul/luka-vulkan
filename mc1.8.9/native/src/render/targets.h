@@ -126,6 +126,8 @@ namespace at {
         bool mayDefer = false;
         // frames whose window image was not free yet when asked for (the renderer reads and clears it)
         u32 notReadyFrames = 0;
+        // luka: the last frame was shown less than PRESENT_GAP_US ago: this one is drawn but not shown (set per frame)
+        bool paceHold = false;
         [[nodiscard]] bool deferredThisFrame() const { return deferred; }
 
     private:

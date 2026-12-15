@@ -21,6 +21,7 @@ namespace at::flags {
         LEAF_CULL,        // ASTATINE_LEAF_CULL: 1 = leaf faces get the normal face test (default), 0 = all drawn as before
         FAR_GRASS,        // ASTATINE_FAR_GRASS: 1 = past LEAF_LOD, greedy-meshed blocks with random variants use the first (default)
         LEAF_LOD,         // ASTATINE_LEAF_LOD: sections from the camera where leaves stop drawing faces between leaves (default 8, 0 off)
+        PRESENT_GAP_US,   // ASTATINE_PRESENT_GAP_US: fast frames are shown at most once per this many us (default 1000, 0 off)
         COUNT
     };
 

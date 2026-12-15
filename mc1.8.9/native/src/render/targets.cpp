@@ -109,6 +109,10 @@ namespace at {
         // luka: once a frame is not shown (no window image free yet, Swapchain::acquireOrDefer), nothing else in it may
         // draw into the window: a later image would show only what came after
         if (deferred) return false;
+        if (paceHold) {
+            deferred = true;
+            return false;
+        }
         if (beforeAcquire) beforeAcquire(beforeAcquireOwner);
         for (int attempt = 0; attempt < 2; attempt++) {
             if (!valid && !recreate()) return false;

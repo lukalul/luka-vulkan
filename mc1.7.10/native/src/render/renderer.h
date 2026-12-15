@@ -486,6 +486,8 @@ namespace at {
         static constexpr u64 PRESENT_DEFER_NANOS = 1'000'000;
         // and never once nothing was shown for this long: then the frame waits for its image, as before
         static constexpr u64 MAX_UNSHOWN_NANOS = 2'000'000;
+        // luka: whether PRESENT_GAP_US applies now: frames faster than the gap, outside VSync and replay rendering
+        [[nodiscard]] bool presentGapActive() const;
         u64 lastShown = 0;
         u64 lastFrameEnd = 0;
         u64 frameNanos = 0;

@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include "vulkan/device.h"
 #include "core/crash.h"
 #include "core/log.h"
@@ -153,6 +154,8 @@ namespace at {
                    indexing.shaderSampledImageArrayNonUniformIndexing && indexing.
                    descriptorBindingSampledImageUpdateAfterBind &&
                    indexing.descriptorBindingPartiallyBound && indexing.descriptorBindingUpdateUnusedWhilePending;
+        // test switch: the one-texture path that GPUs without descriptor indexing (Intel Haswell and older) take
+        if (const char *off = std::getenv("ASTATINE_NO_BINDLESS"); off && *off && *off != '0') bindless = false;
         bindlessCapacity = bindless ? capacity : 0;
         runtimeDescriptorArray = bindless && indexing.runtimeDescriptorArray;
         independentBlend = supported.independentBlend;
