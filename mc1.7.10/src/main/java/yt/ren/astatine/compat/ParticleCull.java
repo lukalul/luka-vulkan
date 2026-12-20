@@ -27,6 +27,8 @@ public final class ParticleCull {
 	private static int stamp;
 	private static int originX, originZ, span;
 	private static boolean sectionsReady;
+	/** Render distance in chunks this pass: past it no terrain is drawn, so nothing there can hide a particle. */
+	private static int viewChunks;
 	private static float[][] planes;
 	private static boolean active;
 	/** One-entry memo of the last section looked up (particles of one burst sit together). */
@@ -57,6 +59,7 @@ public final class ParticleCull {
 		FrustumData frustum = FrustumAccessor.astatine$current();
 		if (frustum != null && frustum.frustum != null && frustum.frustum.length >= 6) planes = frustum.frustum;
 		active = true;
+		viewChunks = net.minecraft.client.Minecraft.getInstance().options.viewDistance;
 		markSections();
 	}
 
@@ -127,6 +130,10 @@ public final class ParticleCull {
 	private static boolean sectionVisible(double x, double y, double z) {
 		int fx = (int) Math.floor(x), fy = (int) Math.floor(y), fz = (int) Math.floor(z);
 		int sx = fx >> 4, sy = fy >> 4, sz = fz >> 4;
+		// luka: at or past the render distance the particle is drawn as in vanilla (no terrain there to hide it; at a short render
+		// distance the particles of entities behind the missing terrain stay visible)
+		int cx = (int) Math.floor(Particle.cameraX) >> 4, cz = (int) Math.floor(Particle.cameraZ) >> 4;
+		if (Math.abs(sx - cx) >= viewChunks || Math.abs(sz - cz) >= viewChunks) return true;
 		if (sx == lastX && sy == lastY && sz == lastZ) {
 			if (lastVisible) return true;
 		} else {
