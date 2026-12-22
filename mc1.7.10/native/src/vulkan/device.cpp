@@ -5,6 +5,8 @@
 #include "core/error.h"
 #include "vulkan/instance.h"
 
+#include <cstdlib>
+#include <string>
 #include <algorithm>
 #include <cstring>
 #include <initializer_list>
@@ -40,6 +42,20 @@ namespace at {
         return -1;
     }
 
+    /**
+     * luka: Mesa's Vulkan driver for Intel's Ivy Bridge, Bay Trail and Haswell chips is incomplete (it says so itself)
+     * and draws the world in one flat colour. Those start on the Normal renderer instead.
+     * ASTATINE_ALLOW_ALL_DEVICES=1 lets them through; ASTATINE_REFUSE_DEVICE=<part of a name> refuses any device (tests).
+     */
+    static bool refused(const char *name) {
+        const char *all = std::getenv("ASTATINE_ALLOW_ALL_DEVICES");
+        if (all && *all && *all != '0') return false;
+        const char *test = std::getenv("ASTATINE_REFUSE_DEVICE");
+        if (test && *test && std::strstr(name, test)) return true;
+        if (!std::strstr(name, "Intel")) return false;
+        return std::strstr(name, "(IVB") || std::strstr(name, "(BYT") || std::strstr(name, "(HSW");
+    }
+
     static VkPhysicalDevice select(const Instance &instance, VkSurfaceKHR surface) {
         uint32_t count = 0;
         check(vkEnumeratePhysicalDevices(instance.handle, &count, nullptr), "vkEnumeratePhysicalDevices");
@@ -47,12 +63,17 @@ namespace at {
         check(vkEnumeratePhysicalDevices(instance.handle, &count, devices.data()), "vkEnumeratePhysicalDevices");
         VkPhysicalDevice best = VK_NULL_HANDLE;
         int bestScore = -1;
+        std::string refusedName;
         for (VkPhysicalDevice candidate: devices) {
             if (presentFamily(candidate, surface) < 0 ||
                 (surface != VK_NULL_HANDLE && !hasExtension(candidate, VK_KHR_SWAPCHAIN_EXTENSION_NAME)))
                 continue;
             VkPhysicalDeviceProperties properties;
             vkGetPhysicalDeviceProperties(candidate, &properties);
+            if (refused(properties.deviceName)) {
+                refusedName = properties.deviceName;
+                continue;
+            }
             int score = 0;
             switch (properties.deviceType) {
                 case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU: score = 3;
@@ -68,6 +89,9 @@ namespace at {
                 bestScore = score;
             }
         }
+        // without the refused chip only a software device may be left (score 0): far slower than the Normal renderer
+        if (!refusedName.empty() && bestScore <= 0)
+            fail("No Vulkan device can present to the window (" + refusedName + " has no complete Vulkan driver)");
         if (!best) fail("No Vulkan device can present to the window");
         return best;
     }
@@ -193,6 +217,11 @@ namespace at {
             log::info("Exclusive fullscreen is forbidden for the window (ASTATINE_FSE=off)");
         }
 #endif
+        if (const char *wanted = std::getenv("ASTATINE_PIPELINE_LOG"); wanted && *wanted == '1' &&
+            hasExtension(physical, VK_EXT_PIPELINE_CREATION_FEEDBACK_EXTENSION_NAME)) {
+            extensions.push_back(VK_EXT_PIPELINE_CREATION_FEEDBACK_EXTENSION_NAME);
+            creationFeedback = true;
+        }
         if (hasExtension(physical, "VK_KHR_portability_subset")) {
             extensions.push_back("VK_KHR_portability_subset");
             triangleFans = false; // Metal has no fan topology

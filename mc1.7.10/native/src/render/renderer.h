@@ -12,6 +12,7 @@
 #include "vulkan/presenter.h"
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <functional>
@@ -293,6 +294,8 @@ namespace at {
 
         void ensureRecording();
 
+        static void replaceBarrier(VkCommandBuffer commands, VkImage image);
+
         static void imageBarrier(VkCommandBuffer commands, VkImage image, VkImageAspectFlags aspect, u32 levels,
                                  VkImageLayout oldLayout,
                                  VkImageLayout newLayout);
@@ -338,16 +341,24 @@ namespace at {
 
         void writeProgramData(EnvironmentBlock *block, bool flipY);
 
-        struct Packet {
+        // What has to be set before a captured draw; draws with the same one can go out together.
+        struct PacketState {
             VkPipeline pipeline;
             VkBuffer buffers[2];
             u64 offsets[2];
+            u32 dynamic;
+            bool flat;
+
+            bool operator==(const PacketState &) const = default;
+        };
+
+        struct Packet {
+            u32 state; // in packetStates
             u32 indexCount;
             u32 vertexOffset;
             u32 record;
-            u32 dynamic;
-            bool flat;
             bool ordered;
+            bool addsLight; // ordered, but only adds to the picture: a run of these gives the same picture in any order
         };
 
         struct DynamicState {
@@ -372,6 +383,13 @@ namespace at {
         std::vector<Packet> packets;
         std::vector<DynamicState> dynamicStates;
         std::vector<u32> packetOrder;
+        std::vector<PacketState> packetStates;
+        u32 lastPacketState = 0;
+        std::vector<u32> stateStarts;  // scratch of groupByState
+        std::vector<u32> stateSorted;
+
+        // Puts packetOrder from this place on into groups of the same state, each group in the order it was.
+        void groupByState(size_t from);
 
         [[nodiscard]] VkRect2D currentScissor() const;
 
@@ -381,6 +399,9 @@ namespace at {
         // into scaleTarget instead, null otherwise; scaleTarget lives on while the scale stays below or above 100 %.
         Framebuffer *scaleSource = nullptr;
         Framebuffer *scaleTarget = nullptr;
+        std::chrono::steady_clock::time_point scaleRetryAt{};
+
+        void scaleResize(u32 width, u32 height);
         bool scaleNearest = false;
 
         void bindPipeline(VkPipeline pipeline);

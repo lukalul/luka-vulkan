@@ -41,6 +41,7 @@ namespace at {
 
             ~VertexArena();
 
+            /** False when it does not fit: too large, or no video memory for another buffer. The caller goes on without it. */
             bool allocate(u32 count, u32 &buffer, u32 &first);
 
             void release(u32 buffer, u32 first, u32 count) const;
@@ -65,6 +66,7 @@ namespace at {
             u64 capacity;
             VkBufferUsageFlags usage;
             std::vector<std::unique_ptr<Block> > buffers;
+            std::chrono::steady_clock::time_point fullUntil{}; // the card had no memory: not asked again before this
         };
 
         struct SectionLayer {
@@ -94,6 +96,7 @@ namespace at {
             bool dirty = true;
             bool important = false;
             bool compiled = false;
+            bool unfit = false; // built, but there was no video memory for (all of) it: see Terrain::retryUnfit
             Visibility visibility = 0;
             std::unique_ptr<OpaqueMask> opaque;
             std::vector<u32> occluders; // luka (2026-12-02): see raster.h
@@ -232,6 +235,22 @@ namespace at {
             void computeFrustum();
 
             void apply(MeshResult &result);
+
+            /*
+             * luka: sections that were built while the card had no memory left stay empty. They are built again in small
+             * groups, nearest first, so the holes close once something was freed (a smaller render distance, another
+             * program closed) and the first ones close from what the replaced sections themselves gave back.
+             */
+            void retryUnfit();
+
+            struct Unfit {
+                i32 x, y, z;
+            };
+
+            std::vector<Unfit> unfit;
+            std::chrono::steady_clock::time_point unfitAt{};
+            std::size_t unfitRound = 0;
+            bool unfitFailed = false;
 
             Renderer &renderer;
             std::unique_ptr<VertexArena> arena;

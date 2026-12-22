@@ -105,6 +105,8 @@ public final class NameTags {
 			GLCompat.glMatrixMode(GL11.GL_MODELVIEW);
 			GLCompat.glPopMatrix();
 			minecraft.gameRenderer.disableLightMap(tickDelta);
+			// the game's own tag drawing ends with lighting on, for the entity after it; here the overlay comes next
+			GLCompat.glDisable(GL11.GL_LIGHTING);
 		} finally {
 			replaying = false;
 			TAGS.clear();

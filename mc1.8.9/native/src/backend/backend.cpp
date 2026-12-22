@@ -9,8 +9,10 @@
 #include "backend/resources.h"
 #include "backend/synchronization.h"
 #include "backend/transient.h"
+#include "render/pipelines.h"
 #include "vulkan/device.h"
 #include "vulkan/instance.h"
+#include "vulkan/pipeline_cache.h"
 
 #include <algorithm>
 #include <cstring>
@@ -41,6 +43,7 @@ namespace at::backend {
         instance->shaders.reset();
         instance->sync.reset();
         instance->programs.reset();
+        instance->pipelineCache.reset();
         instance.reset();
     }
 
@@ -70,6 +73,7 @@ namespace at::backend {
                           hasFeature("VkPhysicalDeviceVulkan12Features.descriptorBindingUniformTexelBufferUpdateAfterBind");
 #endif
         u32 version = std::min(std::min(device.apiVersion, Renderer::vulkan().apiVersion), VK_API_VERSION_1_2);
+        pipelineCache = std::make_unique<PipelineCache>(device, renderer.context().pipelines->file() + ".packs");
         passes = std::make_unique<RenderPassCache>(device.handle);
         sync = std::make_unique<Synchronization>();
         transient = std::make_unique<TransientMemory>(Renderer::FRAMES + 2);

@@ -23,6 +23,7 @@
     "target.RenderTargetMixin",
     "terrain.BlockCtmMixin",
     "terrain.BlockRendererCtmMixin",
+    "terrain.BlockRendererFlatCtmMixin",
     "terrain.WorldRendererMixin",
     "terrain.BlockEntityCullMixin",
     "terrain.SignRendererLodMixin",

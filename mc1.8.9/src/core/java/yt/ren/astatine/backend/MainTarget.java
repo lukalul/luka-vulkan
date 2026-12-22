@@ -19,10 +19,30 @@ public final class MainTarget {
 	private MainTarget() {
 	}
 
-	/** luka: forgets the wrapped picture (a shader pack was switched off); the next get() wraps it again. */
+	/**
+	 * luka: lets go of the wrapped picture and of the pack's depth picture (a shader pack was switched off); the next
+	 * get() makes them again. Closing only hands them to the renderer, which frees them once the GPU is done with the
+	 * frames that used them.
+	 */
 	public static void forget() {
+		if (general && framebuffer != 0L) {
+			endAccess(); // a pack that failed in the middle of its last pass: the game draws into the picture again
+		}
+
+		general = false;
 		framebuffer = 0L;
-		colorView = null;
+
+		if (colorView != null) {
+			colorView.close();
+			colorView = null;
+		}
+
+		if (depthView != null) {
+			depthView.close();
+			depth.close();
+			depthView = null;
+			depth = null;
+		}
 	}
 
 	public static RenderTarget get() {

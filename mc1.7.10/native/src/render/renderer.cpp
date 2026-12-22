@@ -23,6 +23,7 @@
 #include "vulkan/swapchain.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <optional>
@@ -225,7 +226,7 @@ namespace at {
         context.pipelines->stop();
         context.device->waitIdle();
         try {
-            context.pipelines->save(layouts);
+            context.pipelines->save();
         } catch (const std::exception &error) {
             log::warn("Unable to save the pipeline cache: %s", error.what());
         }
@@ -330,17 +331,44 @@ namespace at {
         u32 limit = std::max<u32>(contextValue->device->maxImageDimension, 1);
         u32 width = off ? 0 : clamp<u32>((picture->width() * percent + 50) / 100, 1, limit);
         u32 height = off ? 0 : clamp<u32>((picture->height() * percent + 50) / 100, 1, limit);
-        if (scaleTarget && (off || scaleTarget->width() != width || scaleTarget->height() != height)) {
-            releaseFramebuffer(scaleTarget);
+        if (off || (width == picture->width() && height == picture->height())) {
+            if (scaleTarget) releaseFramebuffer(scaleTarget);
             scaleTarget = nullptr;
+            return;
         }
-        if (off || (width == picture->width() && height == picture->height())) return;
         // the world goes where the game bound before it: not the main picture (framebuffers switched off) = no scale
         if (requested != picture) return;
-        if (!scaleTarget) scaleTarget = createFramebuffer(width, height, true);
+        if (!scaleTarget || scaleTarget->width() != width || scaleTarget->height() != height) scaleResize(width, height);
+        if (!scaleTarget) return;
         scaleSource = picture;
         scaleNearest = nearest && percent < 100;
         switchTarget(scaleTarget);
+    }
+
+    // Without video memory for the new size the old scaled picture stays in use, or the world is drawn at full size when
+    // there is none. The new size is asked for again every two seconds.
+    void Renderer::scaleResize(u32 width, u32 height) {
+        auto now = std::chrono::steady_clock::now();
+        if (now < scaleRetryAt) return;
+        try {
+            if (flags::get(flags::FAIL_SCALE) > 0) {
+                flags::values[flags::FAIL_SCALE].fetch_sub(1);
+                throw VulkanError(VK_ERROR_OUT_OF_DEVICE_MEMORY, "vkAllocateMemory (rig test)");
+            }
+            Framebuffer *made = createFramebuffer(width, height, true);
+            if (scaleTarget) releaseFramebuffer(scaleTarget);
+            scaleTarget = made;
+        } catch (const VulkanError &error) {
+            if (!outOfMemory(error)) throw;
+            scaleRetryAt = now + std::chrono::seconds(2);
+            static bool reported = false;
+            if (!reported) {
+                reported = true;
+                log::warn("No memory for a %ux%u render scale picture, staying at %ux%u (shown once): %s", width, height,
+                          scaleTarget ? scaleTarget->width() : requested->width(),
+                          scaleTarget ? scaleTarget->height() : requested->height(), error.what());
+            }
+        }
     }
 
     void Renderer::renderScaleEnd() {
@@ -369,9 +397,7 @@ namespace at {
             auto height = static_cast<i32>(window ? surface->height() : picture->height());
             imageBarrier(main, image, VK_IMAGE_ASPECT_COLOR_BIT, 1, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                          VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-            // the whole picture is replaced, so what it held does not matter
-            imageBarrier(main, destination, VK_IMAGE_ASPECT_COLOR_BIT, 1, VK_IMAGE_LAYOUT_UNDEFINED,
-                         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+            replaceBarrier(main, destination);
             VkImageBlit region{};
             region.srcSubresource = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .mipLevel = 0, .baseArrayLayer = 0, .layerCount = 1};
             region.srcOffsets[0] = {.x = 0, .y = 0, .z = 0};
@@ -1167,8 +1193,7 @@ namespace at {
         VkImage image = source->color->handle;
         imageBarrier(main, image, VK_IMAGE_ASPECT_COLOR_BIT, 1, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                      VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-        imageBarrier(main, destination, VK_IMAGE_ASPECT_COLOR_BIT, 1, VK_IMAGE_LAYOUT_UNDEFINED,
-                     VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        replaceBarrier(main, destination);
         auto sourceWidth = static_cast<i32>(source->width()), sourceHeight = static_cast<i32>(source->height());
         VkImageBlit region{};
         region.srcSubresource = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .mipLevel = 0, .baseArrayLayer = 0, .layerCount = 1};
@@ -1440,6 +1465,9 @@ namespace at {
 
     void Renderer::finishSetup() {
         for (Texture *texture: pendingTextures) {
+            // luka: a frame sent in two parts comes here twice. An upload after the first time has to be noted again, or
+            // the picture stays in the layout for copies.
+            texture->pendingSerial = 0;
             GpuImage *image = texture->image;
             if (!image) continue;
             imageBarrier(setup, image->handle, VK_IMAGE_ASPECT_COLOR_BIT, image->levels, texture->layout,
@@ -1854,16 +1882,51 @@ namespace at {
         bool ordered = (pipelineState & (key::BLEND | key::LOGIC_OP)) != 0 ||
                        (pipelineState & key::DEPTH_TEST) == 0 || (pipelineState & key::DEPTH_WRITE) == 0 ||
                        compare == static_cast<u32>(0x0202 - gl::NEVER);
+        // glint: colour + what was there, no depth written. Adding is the same in any order, and nothing in between changes
+        // which pixels pass the depth test.
+        constexpr u32 ONE = 1; // VK_BLEND_FACTOR_ONE
+        auto readsTarget = [](u32 factor) {
+            return factor == VK_BLEND_FACTOR_DST_COLOR || factor == VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR ||
+                   factor == VK_BLEND_FACTOR_DST_ALPHA || factor == VK_BLEND_FACTOR_ONE_MINUS_DST_ALPHA ||
+                   factor == VK_BLEND_FACTOR_SRC_ALPHA_SATURATE;
+        };
+        bool addsLight = (pipelineState & key::BLEND) != 0 &&
+                         (pipelineState & (key::DEPTH_WRITE | key::LOGIC_OP | key::BLEND_MAX)) == 0 &&
+                         key::field(pipelineState, key::DESTINATION_COLOR_SHIFT, 5) == ONE &&
+                         key::field(pipelineState, key::DESTINATION_ALPHA_SHIFT, 5) == ONE &&
+                         !readsTarget(key::field(pipelineState, key::SOURCE_COLOR_SHIFT, 5)) &&
+                         !readsTarget(key::field(pipelineState, key::SOURCE_ALPHA_SHIFT, 5));
         u32 dynamicIndex = static_cast<u32>(dynamicStates.size() - 1);
+        PacketState packetState{pipeline, {first, second}, {firstOffset, second ? secondOffset : 0}, dynamicIndex, flat};
+        if (packetStates.empty() || !(packetStates[lastPacketState] == packetState)) {
+            // the newest first; a state further back than this is entered again, which only costs setting it twice
+            constexpr size_t LOOK_BACK = 64;
+            size_t known = packetStates.size(), oldest = known > LOOK_BACK ? known - LOOK_BACK : 0, at = known;
+            while (at > oldest && !(packetStates[at - 1] == packetState)) at--;
+            if (at > oldest) {
+                lastPacketState = static_cast<u32>(at - 1);
+            } else {
+                lastPacketState = static_cast<u32>(known);
+                packetStates.push_back(packetState);
+            }
+        }
         u32 quads = vertices / 4;
         for (u32 quad = 0; quad < quads;) {
             u32 run = std::min(MAX_QUADS, quads - quad);
-            packets.push_back({
-                pipeline, {first, second}, {firstOffset, second ? secondOffset : 0}, run * 6, firstVertex + quad * 4,
-                drawRecord, dynamicIndex, flat, ordered
-            });
+            packets.push_back({lastPacketState, run * 6, firstVertex + quad * 4, drawRecord, ordered, addsLight});
             quad += run;
         }
+    }
+
+    void Renderer::groupByState(size_t from) {
+        size_t count = packetOrder.size() - from;
+        if (count < 3) return;
+        stateStarts.assign(packetStates.size() + 1, 0);
+        for (size_t i = from; i < packetOrder.size(); i++) stateStarts[packets[packetOrder[i]].state + 1]++;
+        for (size_t i = 1; i < stateStarts.size(); i++) stateStarts[i] += stateStarts[i - 1];
+        stateSorted.resize(count);
+        for (size_t i = from; i < packetOrder.size(); i++) stateSorted[stateStarts[packets[packetOrder[i]].state]++] = packetOrder[i];
+        std::copy(stateSorted.begin(), stateSorted.end(), packetOrder.begin() + static_cast<std::ptrdiff_t>(from));
     }
 
     void Renderer::emitPackets() {
@@ -1874,54 +1937,55 @@ namespace at {
         for (u32 i = 0; i < count; i++) {
             if (!packets[i].ordered) packetOrder.push_back(i);
         }
-        std::stable_sort(packetOrder.begin(), packetOrder.end(), [this](u32 left, u32 right) {
-            const Packet &a = packets[left];
-            const Packet &b = packets[right];
-            auto handle = [](auto value) { return reinterpret_cast<std::uintptr_t>(value); };
-            if (a.pipeline != b.pipeline) return handle(a.pipeline) < handle(b.pipeline);
-            if (a.dynamic != b.dynamic) return a.dynamic < b.dynamic;
-            if (a.buffers[0] != b.buffers[0]) return handle(a.buffers[0]) < handle(b.buffers[0]);
-            if (a.offsets[0] != b.offsets[0]) return a.offsets[0] < b.offsets[0];
-            if (a.buffers[1] != b.buffers[1]) return handle(a.buffers[1]) < handle(b.buffers[1]);
-            if (a.offsets[1] != b.offsets[1]) return a.offsets[1] < b.offsets[1];
-            return a.flat < b.flat;
-        });
+        groupByState(0);
+        bool group = flags::get(flags::GROUP_LIGHT) != 0;
+        size_t run = packetOrder.size(); // where the current run of draws that only add light starts
         for (u32 i = 0; i < count; i++) {
-            if (packets[i].ordered) packetOrder.push_back(i);
+            if (!packets[i].ordered) continue;
+            bool light = group && packets[i].addsLight;
+            if (!light) groupByState(run);
+            packetOrder.push_back(i);
+            if (!light) run = packetOrder.size();
         }
+        groupByState(run);
         u32 boundDynamic = ~0u;
+        u32 setState = ~0u;
         for (u32 index: packetOrder) {
             const Packet &packet = packets[index];
-            if (packet.pipeline != boundPipeline) {
-                submitBatch();
-                vkCmdBindPipeline(main, VK_PIPELINE_BIND_POINT_GRAPHICS, packet.pipeline);
-                boundPipeline = packet.pipeline;
-                useFixedSets();
+            if (packet.state != setState) {
+                const PacketState &next = packetStates[packet.state];
+                if (next.pipeline != boundPipeline) {
+                    submitBatch();
+                    vkCmdBindPipeline(main, VK_PIPELINE_BIND_POINT_GRAPHICS, next.pipeline);
+                    boundPipeline = next.pipeline;
+                    useFixedSets();
+                }
+                if (next.dynamic != boundDynamic) {
+                    submitBatch();
+                    const DynamicState &dynamic = dynamicStates[next.dynamic];
+                    vkCmdSetViewport(main, 0, 1, &dynamic.viewport);
+                    vkCmdSetScissor(main, 0, 1, &dynamic.scissor);
+                    vkCmdSetLineWidth(main, dynamic.lineWidth);
+                    vkCmdSetDepthBias(main, dynamic.biasUnits, 0.0f, dynamic.biasFactor);
+                    boundDynamic = next.dynamic;
+                }
+                u32 bufferCount = next.buffers[1] ? 2 : 1;
+                if (boundVertexBuffers[0] != next.buffers[0] || boundVertexOffsets[0] != next.offsets[0] ||
+                    (bufferCount == 2 && (boundVertexBuffers[1] != next.buffers[1] ||
+                                          boundVertexOffsets[1] != next.offsets[1]))) {
+                    submitBatch();
+                    VkDeviceSize offsets[2] = {next.offsets[0], next.offsets[1]};
+                    vkCmdBindVertexBuffers(main, 0, bufferCount, next.buffers, offsets);
+                    boundVertexBuffers[0] = next.buffers[0];
+                    boundVertexOffsets[0] = next.offsets[0];
+                    boundVertexBuffers[1] = next.buffers[1];
+                    boundVertexOffsets[1] = next.offsets[1];
+                }
+                if (batchCount > 0 && batchFlat != next.flat) submitBatch();
+                batchFlat = next.flat;
+                setState = packet.state;
             }
-            if (packet.dynamic != boundDynamic) {
-                submitBatch();
-                const DynamicState &dynamic = dynamicStates[packet.dynamic];
-                vkCmdSetViewport(main, 0, 1, &dynamic.viewport);
-                vkCmdSetScissor(main, 0, 1, &dynamic.scissor);
-                vkCmdSetLineWidth(main, dynamic.lineWidth);
-                vkCmdSetDepthBias(main, dynamic.biasUnits, 0.0f, dynamic.biasFactor);
-                boundDynamic = packet.dynamic;
-            }
-            u32 bufferCount = packet.buffers[1] ? 2 : 1;
-            if (boundVertexBuffers[0] != packet.buffers[0] || boundVertexOffsets[0] != packet.offsets[0] ||
-                (bufferCount == 2 && (boundVertexBuffers[1] != packet.buffers[1] ||
-                                      boundVertexOffsets[1] != packet.offsets[1]))) {
-                submitBatch();
-                VkDeviceSize offsets[2] = {packet.offsets[0], packet.offsets[1]};
-                vkCmdBindVertexBuffers(main, 0, bufferCount, packet.buffers, offsets);
-                boundVertexBuffers[0] = packet.buffers[0];
-                boundVertexOffsets[0] = packet.offsets[0];
-                boundVertexBuffers[1] = packet.buffers[1];
-                boundVertexOffsets[1] = packet.offsets[1];
-            }
-            if (batchCount > 0 && batchFlat != packet.flat) submitBatch();
             if (batchCount == BATCH_SIZE) submitBatch();
-            batchFlat = packet.flat;
             batchIndexCounts[batchCount] = packet.indexCount;
             batchVertexOffsets[batchCount] = packet.vertexOffset;
             batchRecords[batchCount] = packet.record;
@@ -1929,6 +1993,8 @@ namespace at {
         }
         submitBatch();
         packets.clear();
+        packetStates.clear();
+        lastPacketState = 0;
         dynamicStates.clear();
         batchSource = nullptr;
         state.dirty |= RenderState::VIEWPORT | RenderState::LINE_WIDTH | RenderState::DEPTH_BIAS;
@@ -2074,6 +2140,27 @@ namespace at {
         };
         vkCmdPipelineBarrier(commands, pipelineStage(oldLayout), pipelineStage(newLayout), 0, 0, nullptr, 0, nullptr, 1,
                              &barrier);
+    }
+
+    // luka: before a copy that replaces a whole picture, so what it held does not matter (old layout UNDEFINED). The
+    // change of layout still has to wait: for the window's image until the screen has given it back, which the submission
+    // waits for at the colour output and copy stages (Swapchain::sync), so a barrier that starts at the top of the pipe
+    // could run before that; for the game's own picture until earlier draws, copies and reads of it are done.
+    void Renderer::replaceBarrier(VkCommandBuffer commands, VkImage image) {
+        VkImageMemoryBarrier barrier{.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+        barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+        barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.image = image;
+        barrier.subresourceRange = {
+            .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .baseMipLevel = 0, .levelCount = 1, .baseArrayLayer = 0, .layerCount = 1
+        };
+        vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
+                                       VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
     }
 
     static i32 colorMaterialMode(i32 mode) {

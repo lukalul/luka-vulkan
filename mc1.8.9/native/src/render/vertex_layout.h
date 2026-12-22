@@ -37,6 +37,7 @@ namespace at {
         // corners value for draws no shader pack will read: the tangent and mid-UV math is skipped
         static constexpr u32 NO_TANGENTS = ~0u;
         std::vector<VertexAttribute> attributes;
+        std::vector<i32> descriptor; // what registerFormat was given: names the layout in the saved list of pipelines
 
         u64 positionBytes(u32 count) const { return split ? u64(count) * POSITION_SIZE : 0; }
         u64 attributeBytes(u32 count) const { return u64(count) * attributeStride; }
@@ -54,7 +55,6 @@ namespace at {
         u32 registerFormat(const i32 *elements, u32 elementCount, u32 vertexSize);
 
         const VertexLayout &operator[](u32 id) const { return *layouts[id]; }
-        [[nodiscard]] const std::vector<i32> &descriptor(u32 id) const { return descriptors[id]; }
         [[nodiscard]] u32 count() const { return static_cast<u32>(layouts.size()); }
         [[nodiscard]] u32 terrainLayout() const { return terrainId; }
         [[nodiscard]] const VertexLayout &terrain() const { return *layouts[terrainId]; }
@@ -64,7 +64,6 @@ namespace at {
 
     private:
         std::vector<std::unique_ptr<VertexLayout> > layouts;
-        std::vector<std::vector<i32> > descriptors;
         u32 terrainId = 0;
         u32 extendedTerrainId = 0;
         u32 positionId = 0;

@@ -1,6 +1,7 @@
 #include "backend/programs.h"
 
 #include "backend/backend.h"
+#include "vulkan/pipeline_cache.h"
 #include "backend/pipelines.h"
 #include "backend/resources.h"
 #include "core/error.h"
@@ -232,7 +233,7 @@ namespace at::backend {
         info.layout = layout;
         info.renderPass = target.compatible;
         VkPipeline pipeline;
-        check(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, nullptr, &pipeline), "vkCreateGraphicsPipelines");
+        check(Backend::get().pipelineCache->create(info, &pipeline), "vkCreateGraphicsPipelines");
         variants.emplace(target.compatible, pipeline);
         return pipeline;
     }

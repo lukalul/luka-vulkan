@@ -118,6 +118,8 @@ namespace at::crash {
         unsigned long currentThreadId() {
 #ifdef _WIN32
             return GetCurrentThreadId();
+#elif defined(__APPLE__)
+            return static_cast<unsigned long>(reinterpret_cast<uintptr_t>(pthread_self())); // pthread_t is a pointer there
 #else
             return static_cast<unsigned long>(pthread_self());
 #endif

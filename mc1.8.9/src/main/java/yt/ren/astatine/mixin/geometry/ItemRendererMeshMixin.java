@@ -3,6 +3,7 @@ package yt.ren.astatine.mixin.geometry;
 import java.util.List;
 import net.minecraft.client.render.entity.ItemRenderer;
 import net.minecraft.client.render.model.block.BakedModel;
+import net.minecraft.client.render.platform.GlStateManager;
 import net.minecraft.client.render.model.block.BakedQuad;
 import net.minecraft.client.render.vertex.BufferBuilder;
 import net.minecraft.client.render.vertex.DefaultVertexFormat;
@@ -47,7 +48,12 @@ public abstract class ItemRendererMeshMixin {
 			builder.clear();
 			ItemMeshes.store(model, key, mesh);
 		}
+		// The game blends every item. For one without half-transparent pixels that changes nothing, but a blended draw has to
+		// keep its place between the draws around it; a solid one can be drawn together with everything else that is solid.
+		boolean solid = ItemMeshes.entityPass && yt.ren.astatine.compat.RigFlags.SOLID_ITEMS && ItemMeshes.blendsPlainly() && ItemMeshes.solid(model);
+		if (solid) GlStateManager.disableBlend();
 		WorldDraws.drawMesh(mesh, GL11.GL_QUADS);
+		if (solid) GlStateManager.enableBlend();
 		callback.cancel();
 	}
 }

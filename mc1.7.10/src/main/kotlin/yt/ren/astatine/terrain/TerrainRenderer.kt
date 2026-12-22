@@ -267,6 +267,11 @@ object TerrainRenderer {
 
     private var snapshotNanos = 100_000.0
 
+    /** luka: time and passes a frame may spend finishing empty sections (see scheduleAsync). ASTATINE_SKIP_EMPTY=0: off. */
+    private const val EMPTY_NANOS = 1_000_000L
+    private const val EMPTY_ROUNDS = 64
+    private val SKIP_EMPTY = System.getenv("ASTATINE_SKIP_EMPTY") != "0"
+
     /**
      * luka, async terrain: sections the native side marks urgent are built here as before; the others are copied and
      * queued for the mesh workers (TerrainWorkers) as long as they have room and the copies fit the frame's budget.
@@ -277,43 +282,61 @@ object TerrainRenderer {
         val room = TerrainWorkers.room()
         val affordable = (budgetNanos() / snapshotNanos).toInt().coerceAtLeast(1)
         val wanted = (room.coerceAtMost(affordable) + 1).coerceAtMost(SCHEDULE_ENTRIES)
-        val count = Native.terrainSchedule(scheduled, wanted)
         var urgent = false
         var queued = 0
         val deadline = System.nanoTime() + budgetNanos()
-        for (i in 0 until count) {
-            val at = scheduled + i * 20L
-            val x = Memory.getInt(at)
-            val y = Memory.getInt(at + 4)
-            val z = Memory.getInt(at + 8)
-            val version = Memory.getInt(at + 12)
-            val now = Memory.getInt(at + 16) != 0
-            val started = System.nanoTime()
-            if (now) {
-                buildSection(world, x, y, z, version, false)
-                buildNanos += ((System.nanoTime() - started) - buildNanos) * 0.1
-                urgent = true
-                continue
+        // empty sections are finished on the spot and give their slot back, so a frame keeps taking sections while they
+        // are empty: most of a large render distance is sky
+        val emptyDeadline = System.nanoTime() + maxOf(budgetNanos(), EMPTY_NANOS)
+        var slots = wanted
+        var rounds = 0
+        while (slots > 0) {
+            val count = Native.terrainSchedule(scheduled, slots)
+            if (count == 0) break
+            var empty = 0
+            for (i in 0 until count) {
+                val at = scheduled + i * 20L
+                val x = Memory.getInt(at)
+                val y = Memory.getInt(at + 4)
+                val z = Memory.getInt(at + 8)
+                val version = Memory.getInt(at + 12)
+                val now = Memory.getInt(at + 16) != 0
+                if (SKIP_EMPTY && SectionCapture.isEmpty(world, x, y, z)) {
+                    SectionCapture.empty(x, y, z, version)
+                    trackBlockEntities(x, y, z, emptyList())
+                    urgent = urgent || now
+                    empty++
+                    continue
+                }
+                val started = System.nanoTime()
+                if (now) {
+                    buildSection(world, x, y, z, version, false)
+                    buildNanos += ((System.nanoTime() - started) - buildNanos) * 0.1
+                    urgent = true
+                    continue
+                }
+                if (queued >= room || ((i > 0 || rounds > 0) && started >= deadline)) {
+                    Native.terrainAbort(x, y, z, version)
+                    continue
+                }
+                val entities = ArrayList<BlockEntity>()
+                val sent = try {
+                    TerrainWorkers.submit(world, x, y, z, version, entities)
+                } catch (throwable: Throwable) {
+                    logger.error("Unable to copy section {} {} {}", x, y, z, throwable)
+                    false
+                }
+                if (sent) {
+                    queued++
+                    trackBlockEntities(x, y, z, entities)
+                    RenderChunk.updateCounter++
+                    snapshotNanos += ((System.nanoTime() - started) - snapshotNanos) * 0.1
+                } else {
+                    buildSection(world, x, y, z, version, false)
+                }
             }
-            if (queued >= room || (i > 0 && started >= deadline)) {
-                Native.terrainAbort(x, y, z, version)
-                continue
-            }
-            val entities = ArrayList<BlockEntity>()
-            val sent = try {
-                TerrainWorkers.submit(world, x, y, z, version, entities)
-            } catch (throwable: Throwable) {
-                logger.error("Unable to copy section {} {} {}", x, y, z, throwable)
-                false
-            }
-            if (sent) {
-                queued++
-                trackBlockEntities(x, y, z, entities)
-                RenderChunk.updateCounter++
-                snapshotNanos += ((System.nanoTime() - started) - snapshotNanos) * 0.1
-            } else {
-                buildSection(world, x, y, z, version, false)
-            }
+            slots = empty
+            if (++rounds >= EMPTY_ROUNDS || System.nanoTime() >= emptyDeadline) break
         }
         if (urgent) upload()
     }

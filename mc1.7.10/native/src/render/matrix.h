@@ -38,9 +38,12 @@ namespace at {
         // luka: translate, then rotate Z, Y, X in radians, in one step (a model part's whole transform)
         inline void partTransform(float *m, float x, float y, float z, float rotationZ, float rotationY, float rotationX) {
             for (int row = 0; row < 4; row++) m[12 + row] += m[row] * x + m[4 + row] * y + m[8 + row] * z;
-            float sa = std::sin(rotationZ), ca = std::cos(rotationZ);
-            float sb = std::sin(rotationY), cb = std::cos(rotationY);
-            float sc = std::sin(rotationX), cc = std::cos(rotationX);
+            if (rotationZ == 0.0f && rotationY == 0.0f && rotationX == 0.0f) return;
+            // most parts turn about one or two axes only
+            float sa = 0.0f, ca = 1.0f, sb = 0.0f, cb = 1.0f, sc = 0.0f, cc = 1.0f;
+            if (rotationZ != 0.0f) sa = std::sin(rotationZ), ca = std::cos(rotationZ);
+            if (rotationY != 0.0f) sb = std::sin(rotationY), cb = std::cos(rotationY);
+            if (rotationX != 0.0f) sc = std::sin(rotationX), cc = std::cos(rotationX);
             float r00 = ca * cb, r10 = sa * cb, r20 = -sb;
             float r01 = ca * sb * sc - sa * cc, r11 = sa * sb * sc + ca * cc, r21 = cb * sc;
             float r02 = ca * sb * cc + sa * sc, r12 = sa * sb * cc - ca * sc, r22 = cb * cc;
@@ -52,7 +55,29 @@ namespace at {
             }
         }
 
+        // Mixes two columns: what a turn about one axis does.
+        AT_INLINE void turn(float *a, float *b, float s, float c) {
+            for (int row = 0; row < 4; row++) {
+                float p = a[row], q = b[row];
+                a[row] = p * c + q * s;
+                b[row] = q * c - p * s;
+            }
+        }
+
         inline void rotate(float *m, float angle, float x, float y, float z) {
+            if (angle == 0.0f) return;
+            if ((x == 0.0f) + (y == 0.0f) + (z == 0.0f) == 2) {
+                // about one axis (nearly every call): two columns instead of a 4x4 product
+                float axis = x + y + z;
+                double radians = angle * (3.14159265358979323846 / 180.0);
+                auto c = static_cast<float>(std::cos(radians));
+                auto s = static_cast<float>(std::sin(radians));
+                if (axis < 0.0f) s = -s;
+                if (x != 0.0f) turn(m + 4, m + 8, s, c);
+                else if (y != 0.0f) turn(m, m + 8, -s, c);
+                else turn(m, m + 4, s, c);
+                return;
+            }
             float length = std::sqrt(x * x + y * y + z * z);
             if (length == 0.0f) return;
             float nx = x / length, ny = y / length, nz = z / length;

@@ -45,12 +45,18 @@ public abstract class TextRendererMixin implements GlyphSink {
 
 	@Inject(method = "drawLayer(Ljava/lang/String;FFIZ)I", at = @At("HEAD"), cancellable = true)
 	private void astatine$cachedText(String text, float x, float y, int color, boolean shadow, CallbackInfoReturnable<Integer> callback) {
-		if (text == null || !TextMeshes.enabled() || this.astatine$texts.recording != null || GLCompat.isCompiling()) return;
+		if (this.astatine$drawCached(text, x, y, color, shadow)) callback.setReturnValue((int) this.x);
+	}
+
+	/** On its own, not in the hook: a hook this long is not inlined, and then every text of a frame leaves a callback object behind. */
+	@Unique
+	private boolean astatine$drawCached(String text, float x, float y, int color, boolean shadow) {
+		if (text == null || !TextMeshes.enabled() || this.astatine$texts.recording != null || GLCompat.isCompiling()) return false;
 		TextMeshes.Entry entry = this.astatine$texts.lookup(text, color, shadow);
-		if (entry == null) return;
+		if (entry == null) return false;
 		if (entry.runs == null) {
 			this.astatine$texts.begin(entry, x, y); // drawn as usual below, and recorded on the way
-			return;
+			return false;
 		}
 		GlStateManager.pushMatrix();
 		GlStateManager.translatef(x, y, 0f);
@@ -76,7 +82,7 @@ public abstract class TextRendererMixin implements GlyphSink {
 		this.x = x + entry.advance;
 		this.y = y;
 		this.astatine$texture = null;
-		callback.setReturnValue((int) this.x);
+		return true;
 	}
 
 	@Inject(method = "drawLayer(Ljava/lang/String;FFIZ)I", at = @At("RETURN"))

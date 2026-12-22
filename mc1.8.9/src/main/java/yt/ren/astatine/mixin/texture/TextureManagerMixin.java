@@ -28,7 +28,27 @@ public abstract class TextureManagerMixin {
 	@Unique private final int[] astatine$stamps = new int[256];
 	@Unique private int astatine$stamp = 1;
 
+	/** Asked twice for every item drawn. Other threads may ask too; the kept answers belong to the game thread alone. */
+	@Redirect(method = "get", at = @At(value = "INVOKE", target = "Ljava/util/Map;get(Ljava/lang/Object;)Ljava/lang/Object;"), require = 0)
+	private Object astatine$keptTextureFor(Map<Object, Object> textures, Object id) {
+		return Thread.currentThread() == this.astatine$binder ? this.astatine$keptTexture(textures, id) : textures.get(id);
+	}
+
+	@Unique private Thread astatine$binder;
+
+	/** A delete looks the texture up itself and it may be dropped from the map right after. */
+	@Inject(method = "close", at = @At("RETURN"))
+	private void astatine$forgetClosed(CallbackInfo callback) {
+		this.astatine$stamp++;
+	}
+
 	@Redirect(method = "bind", at = @At(value = "INVOKE", target = "Ljava/util/Map;get(Ljava/lang/Object;)Ljava/lang/Object;"))
+	private Object astatine$keptBinding(Map<Object, Object> textures, Object id) {
+		if (this.astatine$binder == null) this.astatine$binder = Thread.currentThread();
+		return this.astatine$keptTexture(textures, id);
+	}
+
+	@Unique
 	private Object astatine$keptTexture(Map<Object, Object> textures, Object id) {
 		if (!yt.ren.astatine.compat.RigFlags.BIND_CACHE || id == null) return textures.get(id);
 		int slot = System.identityHashCode(id) & 255;

@@ -68,4 +68,10 @@ public abstract class ItemInHandRendererMixin {
 			DrawIds.setItem(-1);
 		}
 	}
+
+	/** luka: no glint in the shadow map (Shaderpacks.skipInShadow). */
+	@WrapOperation(method = "render(Lnet/minecraft/entity/living/LivingEntity;Lnet/minecraft/item/ItemStack;I)V", at = @At(value = "INVOKE", target = "Lnet/minecraft/item/ItemStack;hasEnchantmentGlint()Z"))
+	private boolean astatine$noShadowGlint(ItemStack stack, Operation<Boolean> original) {
+		return !Shaderpacks.skipInShadow() && original.call(stack);
+	}
 }

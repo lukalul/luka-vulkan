@@ -207,7 +207,6 @@ namespace at {
             {.location = 0, .binding = 0, .format = VK_FORMAT_R32G32B32A32_UINT, .offset = 0},
         };
         layouts.push_back(std::move(terrainLayout));
-        descriptors.emplace_back();
         terrainId = 0;
 
         auto extendedLayout = std::make_unique<VertexLayout>();
@@ -219,8 +218,8 @@ namespace at {
             {.location = 0, .binding = 0, .format = VK_FORMAT_R32G32B32A32_UINT, .offset = 0},
         };
         extendedTerrainId = extendedLayout->id;
+        extendedLayout->descriptor = {EXTENDED_TERRAIN_DESCRIPTOR};
         layouts.push_back(std::move(extendedLayout));
-        descriptors.push_back({EXTENDED_TERRAIN_DESCRIPTOR});
 
         constexpr i32 position[] = {USAGE_POSITION, TYPE_FLOAT, 3, 0, 0};
         positionId = registerFormat(position, 1, 12);
@@ -229,8 +228,8 @@ namespace at {
     u32 VertexLayouts::registerFormat(const i32 *elements, u32 elementCount, u32 vertexSize) {
         std::vector<i32> descriptor(elements, elements + elementCount * 5);
         descriptor.push_back(static_cast<i32>(vertexSize));
-        for (std::size_t i = 0; i < descriptors.size(); i++) {
-            if (descriptors[i] == descriptor) return static_cast<u32>(i);
+        for (std::size_t i = 0; i < layouts.size(); i++) {
+            if (layouts[i]->descriptor == descriptor) return static_cast<u32>(i);
         }
         if (layouts.size() >= (1u << key::LAYOUT_BITS)) fail("Too many vertex formats"); // luka: the pipeline key holds 10 bits
 
@@ -272,8 +271,8 @@ namespace at {
             layout->attributeStride += 12;
         }
         u32 id = layout->id;
+        layout->descriptor = std::move(descriptor);
         layouts.push_back(std::move(layout));
-        descriptors.push_back(std::move(descriptor));
         return id;
     }
 } // namespace at

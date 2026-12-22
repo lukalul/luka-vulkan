@@ -70,6 +70,7 @@ namespace at {
         bool floatTargets = true;
         // luka: VK_EXT_full_screen_exclusive enabled, so the swapchain can forbid exclusive fullscreen (ASTATINE_FSE=off)
         bool fullScreenExclusiveOff = false;
+        bool creationFeedback = false; // ASTATINE_PIPELINE_LOG=1: the driver says which pipelines came from the cache
         u8 luid[8] = {};
         u32 bindlessCapacity = 0;
         float lineWidthMax = 1.0f;

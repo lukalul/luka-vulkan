@@ -5,6 +5,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import net.irisshaders.iris.shaderpack.loading.ProgramId;
 import net.minecraft.client.render.entity.ItemRenderer;
 import net.minecraft.entity.ItemEntity;
+import net.minecraft.item.ItemStack;
 import org.objectweb.asm.Opcodes;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -58,5 +59,11 @@ public abstract class ItemRendererMixin {
 		if (Shaderpacks.isWorldActive()) {
 			DrawIds.setItem(-1);
 		}
+	}
+
+	/** luka: no glint in the shadow map (Shaderpacks.skipInShadow). */
+	@WrapOperation(method = RENDER_SPRITE, at = @At(value = "INVOKE", target = "Lnet/minecraft/item/ItemStack;hasEnchantmentGlint()Z"))
+	private boolean astatine$noShadowGlint(ItemStack stack, Operation<Boolean> original) {
+		return !Shaderpacks.skipInShadow() && original.call(stack);
 	}
 }

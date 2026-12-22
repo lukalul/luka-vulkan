@@ -42,6 +42,11 @@ public class PbrTextures {
 	private static final CustomMipmapGenerator LINEAR_MIPMAP_GENERATOR = new ChannelMipmapGenerator(LinearBlendFunction.INSTANCE,
 		LinearBlendFunction.INSTANCE, LinearBlendFunction.INSTANCE, LinearBlendFunction.INSTANCE);
 
+	// what holders keeps for a texture: its two maps, and the renderer texture they were put on
+	private static final int NORMALS = 0;
+	private static final int SPECULAR = 1;
+	private static final int ALBEDO = 2;
+
 	private static final Map<Texture, long[]> holders = new IdentityHashMap<>();
 	private static final Map<Long, long[]> companions = new HashMap<>();
 	private static final Map<TextureAtlasSprite, List<AnimatedSprite>> animated = new IdentityHashMap<>();
@@ -67,18 +72,7 @@ public class PbrTextures {
 	}
 
 	public static void clear() {
-		for (Map.Entry<Texture, long[]> entry : holders.entrySet()) {
-			if (entry.getKey() instanceof TextureHolder holder) {
-				Native.textureCompanions(holder.astatine$texture(), 0L, 0L);
-			}
-
-			for (long handle : entry.getValue()) {
-				if (handle != 0L) {
-					Native.textureDetach(handle);
-					spare.add(handle);
-				}
-			}
-		}
+		holders.values().forEach(PbrTextures::detach);
 
 		holders.clear();
 		companions.clear();
@@ -138,6 +132,21 @@ public class PbrTextures {
 	}
 
 	public static void onRegistered(Texture texture) {
+		// an atlas is registered before it is stitched: onStitched loads its maps
+		if (!(texture instanceof TextureAtlas)) {
+			reload(texture);
+		}
+	}
+
+	/**
+	 * luka: an atlas has a new layout (a resource pack change stitches it again after every texture was registered), so
+	 * its maps have to be laid out like it again.
+	 */
+	public static void onStitched(TextureAtlas atlas) {
+		reload(atlas);
+	}
+
+	private static void reload(Texture texture) {
 		if (!Shaderpacks.isActive()) {
 			return;
 		}
@@ -150,10 +159,6 @@ public class PbrTextures {
 	private static void release(Texture texture) {
 		long[] previous = holders.remove(texture);
 
-		if (texture instanceof TextureHolder holder) {
-			companions.remove(holder.astatine$texture());
-		}
-
 		if (previous != null) {
 			animated.values().forEach(list -> list.removeIf(entry -> Arrays.stream(previous).anyMatch(handle -> handle == entry.handle)));
 			animated.values().removeIf(List::isEmpty);
@@ -163,10 +168,24 @@ public class PbrTextures {
 			return;
 		}
 
-		for (long handle : previous) {
-			if (handle != 0L) {
-				Native.textureDetach(handle);
-				spare.add(handle);
+		detach(previous);
+	}
+
+	/**
+	 * luka: takes the maps off their texture before they are freed. A freed handle is used again for the next map that is
+	 * loaded, so a texture that has none in the new resource pack would go on with another texture's.
+	 */
+	private static void detach(long[] maps) {
+		if (maps[NORMALS] != 0L || maps[SPECULAR] != 0L) {
+			Native.textureCompanions(maps[ALBEDO], 0L, 0L);
+		}
+
+		companions.remove(maps[ALBEDO]);
+
+		for (int map = NORMALS; map <= SPECULAR; map++) {
+			if (maps[map] != 0L) {
+				Native.textureDetach(maps[map]);
+				spare.add(maps[map]);
 			}
 		}
 	}
@@ -213,7 +232,7 @@ public class PbrTextures {
 			Iris.logger.warn("Failed to load PBR textures", e);
 		}
 
-		holders.put(texture, new long[]{normals, specular});
+		holders.put(texture, new long[]{normals, specular, holder.astatine$texture()});
 		companions.put(holder.astatine$texture(), new long[]{normals, specular});
 
 		if (normals != 0L || specular != 0L) {

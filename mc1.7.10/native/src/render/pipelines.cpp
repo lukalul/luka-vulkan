@@ -7,12 +7,11 @@
 #include "render/pipeline_key.h"
 #include "render/vertex_layout.h"
 #include "vulkan/device.h"
+#include "vulkan/pipeline_cache.h"
 #include "vulkan/render_pass.h"
 
 #include <cstdlib>
 #include <cstring>
-#include <filesystem>
-#include <fstream>
 #include <ranges>
 #include <vector>
 
@@ -163,17 +162,6 @@ namespace at {
         return layout;
     }
 
-    static std::vector<char> readFile(const std::string &path) {
-        std::ifstream stream(path, std::ios::binary | std::ios::ate);
-        if (!stream) return {};
-        std::streamsize size = stream.tellg();
-        if (size <= 0) return {};
-        std::vector<char> bytes(static_cast<std::size_t>(size));
-        stream.seekg(0);
-        stream.read(bytes.data(), size);
-        return stream ? bytes : std::vector<char>{};
-    }
-
     Pipelines::Pipelines(const Device &device, ShaderLibrary &shaders, std::string cacheFile)
         : device(device), shaders(shaders), cacheFile(std::move(cacheFile)) {
         frameSetLayout = createFrameSetLayout(device);
@@ -185,19 +173,8 @@ namespace at {
         layoutInfo.pSetLayouts = sets;
         check(vkCreatePipelineLayout(device.handle, &layoutInfo, nullptr, &layout), "vkCreatePipelineLayout");
 
-        std::vector<char> saved = readFile(this->cacheFile);
-        VkPipelineCacheCreateInfo cacheInfo{.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
-        cacheInfo.initialDataSize = saved.size();
-        cacheInfo.pInitialData = saved.empty() ? nullptr : saved.data();
-        if (VkResult result = vkCreatePipelineCache(device.handle, &cacheInfo, nullptr, &cache);
-            result != VK_SUCCESS && !saved.empty()) {
-            log::warn("Ignoring the saved pipeline cache, it was rejected with %d", static_cast<int>(result));
-            cacheInfo.initialDataSize = 0;
-            cacheInfo.pInitialData = nullptr;
-            check(vkCreatePipelineCache(device.handle, &cacheInfo, nullptr, &cache), "vkCreatePipelineCache");
-        } else {
-            check(result, "vkCreatePipelineCache");
-        }
+        cache = std::make_unique<PipelineCache>(device, this->cacheFile);
+        cache->alongside = [this] { saveKeys(); };
     }
 
     void Pipelines::stop() {
@@ -216,6 +193,7 @@ namespace at {
             pending.clear();
         }
         compiled.notify_all();
+        cache->stop();
     }
 
     Pipelines::~Pipelines() {
@@ -224,7 +202,7 @@ namespace at {
         pipelines.forEach([&](u64, u64 pipeline) {
             vkDestroyPipeline(device.handle, reinterpret_cast<VkPipeline>(pipeline), nullptr);
         });
-        vkDestroyPipelineCache(device.handle, cache, nullptr);
+        cache.reset();
         vkDestroyPipelineLayout(device.handle, layout, nullptr);
         vkDestroyDescriptorSetLayout(device.handle, frameSetLayout, nullptr);
         vkDestroyDescriptorSetLayout(device.handle, textureSetLayout, nullptr);
@@ -238,7 +216,7 @@ namespace at {
         shaders.preload(device.bindless);
         for (RenderPassType *pass: passes) pass->compatible();
 
-        std::vector<char> bytes = readFile(cacheFile + ".keys");
+        std::vector<char> bytes = PipelineCache::readFile(cacheFile + ".keys");
         std::size_t at = 0;
         auto read = [&](void *out, std::size_t size) {
             if (at + size > bytes.size()) return false;
@@ -286,6 +264,7 @@ namespace at {
                 if (!pending.insert(recipe.key).second) continue;
                 queue.push_back(recipe);
                 if (knownSet.insert(recipe.key).second) known.push_back(recipe.key);
+                knownLayouts.emplace(recipe.layout->id, recipe.layout);
             }
         }
         u32 threads = std::clamp(std::thread::hardware_concurrency() / 4, 1u, 4u);
@@ -346,26 +325,32 @@ namespace at {
         }
     }
 
-    void Pipelines::save(const VertexLayouts &layouts) const {
+    void Pipelines::save() const {
+        cache->save();
+    }
+
+    // Runs on the cache's writer thread while the render thread makes pipelines: what it needs is copied under the lock.
+    // A vertex layout is never changed or freed once a pipeline uses it.
+    void Pipelines::saveKeys() {
         std::vector<u64> keys;
+        std::unordered_map<u32, const VertexLayout *> layouts;
         {
             std::lock_guard guard(lock);
             keys = known;
+            layouts = knownLayouts;
         }
         std::vector<u32> used;
-        std::vector<u32> index(layouts.count(), ~0u);
+        std::unordered_map<u32, u32> index;
         std::vector<u64> stored;
         stored.reserve(keys.size());
         for (u64 runtime: keys) {
             // luka: a mod's program gets its id at run time, so its pipelines cannot be prepared from the file
             if (key::field(runtime, key::CUSTOM_PROGRAM_SHIFT, key::CUSTOM_PROGRAM_BITS) != 0) continue;
             u32 layoutId = static_cast<u32>(runtime >> key::LAYOUT_SHIFT);
-            if (layoutId >= layouts.count()) continue;
-            if (index[layoutId] == ~0u) {
-                index[layoutId] = static_cast<u32>(used.size());
-                used.push_back(layoutId);
-            }
-            stored.push_back((runtime & LAYOUT_MASK) | (static_cast<u64>(index[layoutId]) << key::LAYOUT_SHIFT));
+            if (!layouts.contains(layoutId)) continue;
+            auto [place, added] = index.try_emplace(layoutId, static_cast<u32>(used.size()));
+            if (added) used.push_back(layoutId);
+            stored.push_back((runtime & LAYOUT_MASK) | (static_cast<u64>(place->second) << key::LAYOUT_SHIFT));
         }
         std::vector<char> out;
         auto write = [&](const void *data, std::size_t size) {
@@ -375,7 +360,7 @@ namespace at {
         u32 header[3] = {RECIPE_MAGIC, RECIPE_VERSION, static_cast<u32>(used.size())};
         write(header, sizeof(header));
         for (u32 layoutId: used) {
-            const std::vector<i32> &descriptor = layouts.descriptor(layoutId);
+            const std::vector<i32> &descriptor = layouts[layoutId]->descriptor;
             auto length = static_cast<u32>(descriptor.size());
             write(&length, 4);
             if (length) write(descriptor.data(), length * 4);
@@ -383,21 +368,9 @@ namespace at {
         auto entries = static_cast<u32>(stored.size());
         write(&entries, 4);
         if (entries) write(stored.data(), stored.size() * 8);
-        std::error_code keysError;
-        std::filesystem::path keysPath(cacheFile + ".keys");
-        std::filesystem::create_directories(keysPath.parent_path(), keysError);
-        std::ofstream keysStream(keysPath, std::ios::binary | std::ios::trunc);
-        keysStream.write(out.data(), static_cast<std::streamsize>(out.size()));
-
-        std::size_t size = 0;
-        check(vkGetPipelineCacheData(device.handle, cache, &size, nullptr), "vkGetPipelineCacheData");
-        std::vector<char> bytes(size);
-        check(vkGetPipelineCacheData(device.handle, cache, &size, bytes.data()), "vkGetPipelineCacheData");
-        std::error_code error;
-        std::filesystem::path path(cacheFile);
-        std::filesystem::create_directories(path.parent_path(), error);
-        std::ofstream stream(path, std::ios::binary | std::ios::trunc);
-        stream.write(bytes.data(), static_cast<std::streamsize>(size));
+        if (out == savedKeys) return;
+        if (PipelineCache::replaceFile(cacheFile + ".keys", out)) savedKeys = std::move(out);
+        else log::warn("Unable to write %s.keys", cacheFile.c_str());
     }
 
     VkPipeline Pipelines::create(u64 key, const VertexLayout &vertexLayout, RenderPassType &pass) {
@@ -416,6 +389,7 @@ namespace at {
         pipelines.put(key, reinterpret_cast<u64>(pipeline));
         std::lock_guard guard(lock);
         if (knownSet.insert(key).second) known.push_back(key);
+        knownLayouts.emplace(vertexLayout.id, &vertexLayout);
         return pipeline;
     }
 
@@ -555,8 +529,7 @@ namespace at {
         info.renderPass = pass.compatible();
         info.subpass = 0;
         VkPipeline pipeline;
-        check(vkCreateGraphicsPipelines(device.handle, cache, 1, &info, nullptr, &pipeline),
-              "vkCreateGraphicsPipelines");
+        check(cache->create(info, &pipeline), "vkCreateGraphicsPipelines");
         return pipeline;
     }
 } // namespace at

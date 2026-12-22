@@ -60,11 +60,30 @@ namespace at::terrain {
             }
         }
         if (count > capacity) return false;
+        auto now = std::chrono::steady_clock::now();
+        if (now < fullUntil) return false;
         Context &context = renderer.context();
         auto block = std::make_unique<Block>(capacity);
-        block->buffer = std::make_unique<GpuBuffer>(*context.device, *context.allocator, capacity * elementSize,
-                                                    usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                                                    VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0, true);
+        try {
+            if (flags::get(flags::FAIL_TERRAIN) > 0) {
+                flags::values[flags::FAIL_TERRAIN].fetch_sub(1);
+                throw VulkanError(VK_ERROR_OUT_OF_DEVICE_MEMORY, "vkAllocateMemory (rig test)");
+            }
+            block->buffer = std::make_unique<GpuBuffer>(*context.device, *context.allocator, capacity * elementSize,
+                                                        usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                                        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0, true);
+        } catch (const VulkanError &error) {
+            if (!outOfMemory(error)) throw;
+            fullUntil = now + std::chrono::seconds(2);
+            static bool reported = false;
+            if (!reported) {
+                reported = true;
+                log::warn("No video memory for more terrain (%u buffers of %llu MB in use); parts of the world stay empty "
+                          "until there is some, a lower render distance helps (shown once): %s", bufferCount(),
+                          static_cast<unsigned long long>(capacity * elementSize >> 20), error.what());
+            }
+            return false;
+        }
         u64 offset = block->ranges.allocate(count, 1);
         buffers.push_back(std::move(block));
         buffer = static_cast<u32>(buffers.size() - 1);
@@ -183,6 +202,8 @@ namespace at::terrain {
             arena = std::make_unique<VertexArena>(renderer, static_cast<u64>(units) * sizeof(Vertex));
             arenaUnits = units;
         }
+        unfit.clear();
+        unfitRound = 0;
         viewDistance = std::max(distance, 2);
         size = viewDistance * 2 + 1;
         sections.clear();
@@ -687,6 +708,15 @@ namespace at::terrain {
         const __m128 bias0 = _mm_loadu_ps(bias), bias1 = _mm_loadu_ps(bias + 4);
         const __m128 zero = _mm_setzero_ps();
 #endif
+        /*
+         * The sections are loaded as a square, whose corners reach 1.4 times the render distance. Terrain is drawn only
+         * where its nearest point, seen from the eye, is within the render distance: that is where the fog ends, so with
+         * fog nothing visible is lost, and without it no lone hill stands far behind the edge of the world. Sections past
+         * it stay loaded, are still built, and still count as visible for what stands in them.
+         */
+        const bool circle = flags::get(flags::CIRCLE) != 0;
+        const float reach = static_cast<float>(viewDistance) * 16.0f;
+        u32 shown = 0;
         for (u32 slot: *list) {
             Hot &entry = hot[slot];
             if (!entry.valid) continue;
@@ -717,6 +747,17 @@ namespace at::terrain {
                 if (outside) continue;
 #endif
             }
+            if (circle) {
+                auto west = static_cast<float>(entry.x * 16 - eyeX), north = static_cast<float>(entry.z * 16 - eyeZ);
+                float dx = std::max({west, -16.0f - west, 0.0f}), dz = std::max({north, -16.0f - north, 0.0f});
+                if (dx * dx + dz * dz > reach * reach) {
+                    visibleSlots.push_back(slot);
+                    visibleCoordinates.push_back(entry.x);
+                    visibleCoordinates.push_back(entry.y);
+                    visibleCoordinates.push_back(entry.z);
+                    continue;
+                }
+            }
             if (rasterOn && (++rasterSeen & 31) == 0 &&
                 static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - rasterStart).count()) > rasterBudget) {
                 rasterOn = false;
@@ -742,6 +783,7 @@ namespace at::terrain {
                 }
             }
             entry.drawnFrame = frame;
+            shown++;
             Section *section = base + slot;
             visibleSlots.push_back(slot);
             visibleCoordinates.push_back(entry.x);
@@ -751,7 +793,7 @@ namespace at::terrain {
                 if (entry.layers >> layer & 1) layerVisible[layer].push_back(section);
             }
         }
-        prof::count(prof::PART + prof::N_VISIBLE, visibleSlots.size());
+        prof::count(prof::PART + prof::N_VISIBLE, shown);
         if (rasterTested >= 16) {
             rasterYield = rasterYield * 0.75f + 0.25f * static_cast<float>(rasterCulled) / static_cast<float>(rasterTested);
             if (rasterYield < 0.03f) {
@@ -1003,6 +1045,13 @@ namespace at::terrain {
         refresh(*section);
         if (!result.urgent && result.version < section->builtVersion) return;
         if (result.units != arenaUnits) return;
+        section->unfit = false;
+        auto noRoom = [&] {
+            unfitFailed = true;
+            if (section->unfit) return;
+            section->unfit = true;
+            unfit.push_back({result.x, result.y, result.z});
+        };
         bool hadLayer[LAYERS];
         for (u32 index = 0; index < LAYERS; index++) hadLayer[index] = section->layers[index].vertices > 0;
         releaseGeometry(*section);
@@ -1014,7 +1063,7 @@ namespace at::terrain {
             SectionLayer &layer = section->layers[index];
             u32 buffer, first;
             if (!arena->allocate(count, buffer, first)) {
-                log::warn("Section %d %d %d does not fit in a terrain buffer", result.x, result.y, result.z);
+                noRoom();
                 continue;
             }
             u64 bytes = static_cast<u64>(count) * arenaUnits * sizeof(Vertex);
@@ -1077,6 +1126,8 @@ namespace at::terrain {
                     layer.indexBuffer = indexBuffer;
                     layer.indexFirst = indexFirst;
                     layer.indexCount = indexCount;
+                } else {
+                    noRoom(); // without its order it is not drawn
                 }
                 layer.centroids = std::make_shared<const std::vector<float> >(std::move(mesh.centroids));
                 layer.sortMode = mesh.sortMode;
@@ -1231,7 +1282,44 @@ namespace at::terrain {
         dumpStatus.store(!ok ? 4 : partial && dumpRemaining > 0 ? 3 : 2, std::memory_order_release);
     }
 
+    void Terrain::retryUnfit() {
+        if (unfit.empty() && unfitRound == 0) return;
+        auto now = std::chrono::steady_clock::now();
+        if (unfit.empty()) { // all built again; over once none of them has come back
+            if (now >= unfitAt) unfitRound = 0;
+            return;
+        }
+        if (unfitRound == 0) { // the first ones that did not fit: what they replaced is free again in a few frames
+            unfitRound = 32;
+            unfitAt = now + std::chrono::milliseconds(250);
+            unfitFailed = false;
+            return;
+        }
+        if (now < unfitAt) return;
+        // a group that did fit is followed by a larger one soon, one that did not by a small one later
+        unfitRound = unfitFailed ? 32 : std::min<std::size_t>(unfitRound * 2, 2048);
+        unfitAt = now + std::chrono::milliseconds(unfitFailed ? 2000 : 250);
+        unfitFailed = false;
+        const double x = cameraX / 16.0 - 0.5, y = cameraY / 16.0 - 0.5, z = cameraZ / 16.0 - 0.5;
+        auto away = [&](const Unfit &at) {
+            return (at.x - x) * (at.x - x) + (at.y - y) * (at.y - y) + (at.z - z) * (at.z - z);
+        };
+        std::size_t taken = std::min(unfitRound, unfit.size());
+        std::partial_sort(unfit.begin(), unfit.begin() + static_cast<std::ptrdiff_t>(taken), unfit.end(),
+                          [&](const Unfit &a, const Unfit &b) { return away(a) < away(b); });
+        for (std::size_t index = 0; index < taken; index++) {
+            Section *section = at(unfit[index].x, unfit[index].y, unfit[index].z);
+            if (!section || !section->unfit) continue; // out of range by now, or built again since
+            section->unfit = false;
+            section->version++;
+            section->dirty = true;
+            refresh(*section);
+        }
+        unfit.erase(unfit.begin(), unfit.begin() + static_cast<std::ptrdiff_t>(taken));
+    }
+
     u32 Terrain::upload(u64 budget, u64 budgetNanos) {
+        retryUnfit();
         auto started = std::chrono::steady_clock::now();
         std::vector<std::unique_ptr<MeshResult> > pending;
         {
@@ -1675,6 +1763,7 @@ namespace at::terrain {
         }
         u32 rendered = 0;
         for (u32 slot: visibleSlots) {
+            if (hot[slot].drawnFrame != frame) continue;
             const Section *section = &sections[slot];
             bool any = false;
             for (const SectionLayer &layer: section->layers) any |= layer.vertices > 0;

@@ -3,6 +3,7 @@
 #include "core/error.h"
 #include "core/log.h"
 #include "backend/backend.h"
+#include "vulkan/pipeline_cache.h"
 #include "backend/render_passes.h"
 #include "backend/resources.h"
 #include "shaderpack/compiler.h"
@@ -412,7 +413,7 @@ namespace at::backend {
             info.pDynamicState = &dynamic;
             info.layout = layout;
             info.renderPass = backend.passes->get(formats.data(), static_cast<u32>(formats.size()), depthFormat);
-            check(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, nullptr, &pipeline), "vkCreateGraphicsPipelines");
+            check(backend.pipelineCache->create(info, &pipeline), "vkCreateGraphicsPipelines");
         } catch (...) {
             for (VkShaderModule module: modules) vkDestroyShaderModule(device, module, nullptr);
             if (layout) vkDestroyPipelineLayout(device, layout, nullptr);
@@ -507,7 +508,7 @@ namespace at::backend {
             info.stage.module = module;
             info.stage.pName = "main";
             info.layout = layout;
-            check(vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &info, nullptr, &pipeline), "vkCreateComputePipelines");
+            check(Backend::get().pipelineCache->create(info, &pipeline), "vkCreateComputePipelines");
         } catch (...) {
             if (module) vkDestroyShaderModule(device, module, nullptr);
             if (layout) vkDestroyPipelineLayout(device, layout, nullptr);

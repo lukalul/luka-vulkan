@@ -18,7 +18,11 @@ namespace at::flags {
         PRESENT_EVERY,    // ASTATINE_PRESENT_EVERY: diagnostic, show only every Nth frame (default 1)
         PRESENT_DEFER,    // ASTATINE_PRESENT_DEFER: 1 = a fast frame whose window image is not free yet is not shown (default)
         FAIL_PICTURES,    // rig test: the next N pictures of 512x512 or more made for mods fail as if the PC were out of memory
+        FAIL_TERRAIN,     // rig test: the next N new terrain buffers fail as if the graphics card were out of memory
+        FAIL_SCALE,       // rig test: the next N render scale pictures fail the same way
+        CIRCLE,           // ASTATINE_CIRCLE: 1 = no terrain past the render distance in any direction (default), 0 = the whole square
         PRESENT_GAP_US,   // ASTATINE_PRESENT_GAP_US: fast frames are shown at most once per this many us (default 1000, 0 off)
+        GROUP_LIGHT,      // ASTATINE_GROUP_LIGHT: 1 = neighbouring draws that only add light (glint) are sorted by state (default), 0 = drawn as they came
         COUNT
     };
 

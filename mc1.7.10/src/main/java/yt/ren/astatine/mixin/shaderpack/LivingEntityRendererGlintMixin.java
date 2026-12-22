@@ -3,7 +3,11 @@ package yt.ren.astatine.mixin.shaderpack;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import net.irisshaders.iris.shaderpack.loading.ProgramId;
+import net.minecraft.client.render.entity.EnderDragonRenderer;
+import net.minecraft.client.render.entity.EndermanRenderer;
 import net.minecraft.client.render.entity.LivingEntityRenderer;
+import net.minecraft.client.render.entity.SpiderRenderer;
+import net.minecraft.entity.living.LivingEntity;
 import org.objectweb.asm.Opcodes;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -45,6 +49,21 @@ public abstract class LivingEntityRendererGlintMixin {
 	)
 	private void astatine$endBeforePiece(CallbackInfo callback) {
 		Shaderpacks.endSpecial(ProgramId.ArmorGlint);
+	}
+
+	/**
+	 * luka: no glint and no glowing eyes in the shadow map (Shaderpacks.skipInShadow). An armour pass answers 15 in its low
+	 * bits for an enchanted piece and 1 for a plain one; the eyes of these mobs are such a pass of their own.
+	 */
+	@WrapOperation(
+		method = RENDER,
+		at = @At(value = "INVOKE", target = "Lnet/minecraft/client/render/entity/LivingEntityRenderer;bindTexture(Lnet/minecraft/entity/living/LivingEntity;IF)I")
+	)
+	private int astatine$shadowPass(LivingEntityRenderer renderer, LivingEntity entity, int pass, float tickDelta, Operation<Integer> original) {
+		if (!Shaderpacks.skipInShadow()) return original.call(renderer, entity, pass, tickDelta);
+		if (renderer instanceof SpiderRenderer || renderer instanceof EndermanRenderer || renderer instanceof EnderDragonRenderer) return -1;
+		int result = original.call(renderer, entity, pass, tickDelta);
+		return result > 0 && (result & 15) == 15 ? result & ~15 | 1 : result;
 	}
 
 	@Inject(method = RENDER, at = @At("RETURN"))

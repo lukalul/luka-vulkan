@@ -64,10 +64,12 @@ namespace at {
             cachedLevels[i] = 0;
         }
         image = nullptr;
+        lastHandle = EMPTY;
         renderer.state.texturesChanged();
     }
 
     bool Texture::parameter(i32 name, float value) {
+        lastHandle = EMPTY;
         switch (name) {
             case tex::MIN_FILTER: minFilter = static_cast<i32>(value);
                 break;
@@ -183,6 +185,14 @@ namespace at {
 
     u64 Texture::handle() {
         if (!image) return EMPTY;
+        if (lastHandle != EMPTY && lastMaxLevel == maxLevel && lastAnisotropy == anisotropy) return lastHandle;
+        lastHandle = findHandle();
+        lastMaxLevel = maxLevel;
+        lastAnisotropy = anisotropy;
+        return lastHandle;
+    }
+
+    u64 Texture::findHandle() {
         Renderer &renderer = Renderer::get();
         SamplerState state = samplerState();
         u32 levels = sampledLevels();

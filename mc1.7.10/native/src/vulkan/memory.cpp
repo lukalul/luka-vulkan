@@ -107,7 +107,12 @@ namespace at {
         check(vkCreateBuffer(device.handle, &info, nullptr, &handle), "vkCreateBuffer");
         VkMemoryRequirements requirements;
         vkGetBufferMemoryRequirements(device.handle, handle, &requirements);
-        allocation = allocator.allocate(requirements, required, preferred, true);
+        try {
+            allocation = allocator.allocate(requirements, required, preferred, true);
+        } catch (...) {
+            vkDestroyBuffer(device.handle, handle, nullptr); // luka: no leaked buffer when its memory cannot be had
+            throw;
+        }
         check(vkBindBufferMemory(device.handle, handle, allocation.memory, allocation.offset), "vkBindBufferMemory");
     }
 

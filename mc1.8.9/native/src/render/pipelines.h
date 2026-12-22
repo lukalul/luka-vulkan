@@ -17,6 +17,7 @@
 
 namespace at {
     class Device;
+    class PipelineCache;
     class RenderPassType;
     class VertexLayouts;
     struct VertexLayout;
@@ -70,11 +71,12 @@ namespace at {
 
         void prewarm(VertexLayouts &layouts, RenderPassType *const (&passes)[3]);
 
-        void save(const VertexLayouts &layouts) const;
+        void save() const;
 
         void stop();
 
-        [[nodiscard]] VkPipelineCache cacheHandle() const { return cache; }
+        /** The file the pipelines are kept in; a shader pack's go into another one beside it. */
+        [[nodiscard]] const std::string &file() const { return cacheFile; }
 
         VkDescriptorSetLayout frameSetLayout = VK_NULL_HANDLE;
         VkDescriptorSetLayout textureSetLayout = VK_NULL_HANDLE;
@@ -91,6 +93,8 @@ namespace at {
 
         VkPipeline compile(u64 key, const VertexLayout &vertexLayout, RenderPassType &pass) const;
 
+        void saveKeys();
+
         void integrate();
 
         void work();
@@ -98,7 +102,8 @@ namespace at {
         const Device &device;
         ShaderLibrary &shaders;
         std::string cacheFile;
-        VkPipelineCache cache = VK_NULL_HANDLE;
+        std::unique_ptr<PipelineCache> cache;
+        std::vector<char> savedKeys;
         U64Map pipelines{256};
 
         mutable std::mutex lock;
@@ -110,6 +115,7 @@ namespace at {
         std::atomic<bool> hasReady{false};
         std::vector<u64> known;
         std::unordered_set<u64> knownSet;
+        std::unordered_map<u32, const VertexLayout *> knownLayouts; // the vertex layouts the known keys name
         bool stopping = false;
         std::vector<std::thread> workers;
     };

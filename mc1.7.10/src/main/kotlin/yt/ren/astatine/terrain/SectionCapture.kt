@@ -85,6 +85,23 @@ object SectionCapture {
         return entities
     }
 
+    /** luka: true when the section has no blocks at all: the chunk keeps no storage for it. */
+    fun isEmpty(world: ClientWorld, x: Int, y: Int, z: Int): Boolean {
+        if (y !in 0..15) return true
+        val chunk = world.getChunkAt(x, z)
+        return chunk.isEmpty || chunk.sections[y] == null
+    }
+
+    /** luka: hands the native mesher the result of an empty section ([isEmpty]) without looking at the world. */
+    fun empty(x: Int, y: Int, z: Int, version: Int) {
+        Memory.fill(opaque, 512L, 0)
+        for (layer in 0 until LAYERS) {
+            Memory.putLong(addresses + layer * 8L, sinks[layer])
+            Memory.putInt(counts + layer * 4L, 0)
+        }
+        Native.terrainBuildCaptured(x, y, z, version, false, 0L, addresses, counts, opaque, 0)
+    }
+
     /**
      * luka, async terrain verify mode: the vertices the game thread makes for this section, per layer, without
      * handing them to the native mesher.

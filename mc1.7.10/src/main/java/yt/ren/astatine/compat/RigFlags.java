@@ -26,6 +26,12 @@ public final class RigFlags {
 	/** Particles in sections the terrain culling hid are not drawn (2026-12-03, ParticleCull). */
 	public static volatile boolean PARTICLE_CULL = !"off".equalsIgnoreCase(System.getenv("ASTATINE_PARTICLE_CULL"));
 
+	/** Draws of a display list are joined into one mesh (GLCompat.captureDraw); lists already made keep what they have. */
+	public static volatile boolean JOIN_LISTS = on("ASTATINE_JOIN_LISTS");
+
+	/** Glint, mob eyes and sign text are left out of a shader pack's shadow map (Shaderpacks.skipInShadow). */
+	public static volatile boolean SHADOW_SKIP = on("ASTATINE_SHADOW_SKIP");
+
 	private RigFlags() {
 	}
 
@@ -64,7 +70,9 @@ public final class RigFlags {
 			case "BAKE_SIGNS": BAKE_SIGNS = bool(value); rebuild = true; break;
 			case "BAKE_SKULLS": BAKE_SKULLS = bool(value); rebuild = true; break;
 			case "PARTICLE_CULL": PARTICLE_CULL = bool(value); break;
+			case "JOIN_LISTS": JOIN_LISTS = bool(value); break;
 			case "SKULL_CACHE": SKULL_CACHE = bool(value); break;
+			case "SHADOW_SKIP": SHADOW_SKIP = bool(value); break;
 			default: {
 				int number;
 				String v = value.trim().toLowerCase(Locale.ROOT);
@@ -86,6 +94,6 @@ public final class RigFlags {
 	/** Every switch and its value now. */
 	public static String list() {
 		return "TEXT_CACHE=" + TEXT_CACHE + " TICK_LIGHT=" + TICK_LIGHT + " BIND_CACHE=" + BIND_CACHE + " SIGN_LOD=" + SIGN_LOD
-			+ " SIGN_LOD_PX=" + SIGN_LOD_PX + " BAKE_SIGNS=" + BAKE_SIGNS + " BAKE_SKULLS=" + BAKE_SKULLS + " SKULL_CACHE=" + SKULL_CACHE + " " + Native.describeFlags();
+			+ " SIGN_LOD_PX=" + SIGN_LOD_PX + " BAKE_SIGNS=" + BAKE_SIGNS + " BAKE_SKULLS=" + BAKE_SKULLS + " SKULL_CACHE=" + SKULL_CACHE + " JOIN_LISTS=" + JOIN_LISTS + " SHADOW_SKIP=" + SHADOW_SKIP + " " + Native.describeFlags();
 	}
 }

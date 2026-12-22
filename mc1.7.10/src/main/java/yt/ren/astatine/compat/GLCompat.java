@@ -11,6 +11,7 @@ import java.util.Map;
 import org.lwjgl.system.MemoryUtil;
 import net.irisshaders.iris.uniforms.CapturedRenderingState;
 import yt.ren.astatine.Native;
+import yt.ren.astatine.memory.Memory;
 import yt.ren.astatine.shaderpack.Shaderpacks;
 import yt.ren.astatine.shaderpack.WorldDraws;
 import yt.ren.astatine.render.GL;
@@ -1249,7 +1250,8 @@ public final class GLCompat {
 
 	// ---- display lists: geometry only; state calls made while compiling apply immediately ----
 
-	private static final Map<Integer, List<long[]>> LISTS = new HashMap<>();
+	/** By list number (they are given out in order): mesh, mode, mesh, mode, ... */
+	private static long[][] lists = new long[4096][];
 	private static int nextList = 1;
 	private static List<long[]> compiling;
 	private static int compilingId;
@@ -1270,21 +1272,27 @@ public final class GLCompat {
 
 	public static void glEndList() {
 		if (compiling == null) return;
-		LISTS.put(compilingId, compiling);
+		uploadJoined();
+		if (compilingId >= lists.length) lists = java.util.Arrays.copyOf(lists, Math.max(compilingId + 1, lists.length * 2));
+		long[] flat = new long[compiling.size() * 2];
+		for (int i = 0; i < compiling.size(); i++) {
+			flat[i * 2] = compiling.get(i)[0];
+			flat[i * 2 + 1] = compiling.get(i)[1];
+		}
+		lists[compilingId] = flat;
 		compiling = null;
 		if (compileAndExecute) glCallList(compilingId);
 	}
 
 	public static void glCallList(int list) {
-		List<long[]> draws = LISTS.get(list);
+		long[] draws = list >= 0 && list < lists.length ? lists[list] : null;
 		if (draws == null) return;
 		boolean pack = Shaderpacks.isWorldActive();
-		for (int i = 0, n = draws.size(); i < n; i++) {
-			long[] draw = draws.get(i);
+		for (int i = 0; i < draws.length; i += 2) {
 			if (pack) {
-				WorldDraws.drawMesh(draw[0], (int) draw[1]); // luka: shader pack world pass
+				WorldDraws.drawMesh(draws[i], (int) draws[i + 1]); // luka: shader pack world pass
 			} else {
-				Native.drawMesh(draw[0], (int) draw[1]);
+				Native.drawMesh(draws[i], (int) draws[i + 1]);
 			}
 		}
 	}
@@ -1294,9 +1302,9 @@ public final class GLCompat {
 	}
 
 	private static void release(int list) {
-		List<long[]> draws = LISTS.remove(list);
-		if (draws == null) return;
-		for (long[] draw : draws) GL.releaseMesh(draw[0]);
+		if (list < 0 || list >= lists.length || lists[list] == null) return;
+		for (int i = 0; i < lists[list].length; i += 2) GL.releaseMesh(lists[list][i]);
+		lists[list] = null;
 	}
 
 	/** While a display list is being compiled, stores the geometry in it and returns true. */
@@ -1306,8 +1314,40 @@ public final class GLCompat {
 
 	public static boolean captureDraw(int layout, int mode, long source, int count) {
 		if (compiling == null) return false;
-		compiling.add(new long[]{Native.uploadMesh(layout, source, count), mode});
+		boolean joins = RigFlags.JOIN_LISTS && (mode == GL_QUADS && count % 4 == 0 || mode == GL_TRIANGLES && count % 3 == 0);
+		if (joinedCount > 0 && (!joins || layout != joinedLayout || mode != joinedMode)) uploadJoined();
+		if (!joins) {
+			compiling.add(new long[]{Native.uploadMesh(layout, source, count), mode});
+			return true;
+		}
+		int stride = layout == positionTexLayout ? 20 : layout == GLCompat.layout ? STRIDE : 32;
+		int at = joinedCount * stride, bytes = count * stride;
+		if (at + bytes > joined.capacity()) {
+			ByteBuffer larger = ByteBuffer.allocateDirect(Math.max(at + bytes, joined.capacity() * 2)).order(ByteOrder.nativeOrder());
+			Memory.INSTANCE.copy(MemoryUtil.memAddress0(joined), MemoryUtil.memAddress0(larger), at);
+			joined = larger;
+		}
+		Memory.INSTANCE.copy(source, MemoryUtil.memAddress0(joined) + at, bytes);
+		joinedLayout = layout;
+		joinedMode = mode;
+		joinedCount += count;
 		return true;
+	}
+
+	private static final int GL_QUADS = 7, GL_TRIANGLES = 4;
+
+	/**
+	 * Draws of the list being compiled that follow each other and can be one mesh: a list holds geometry only, so nothing
+	 * can change between them. 1.7.10 draws every face of every box of a mob on its own, which made a crowd of 40 players
+	 * 5,475 draws a frame.
+	 */
+	private static ByteBuffer joined = ByteBuffer.allocateDirect(1 << 14).order(ByteOrder.nativeOrder());
+	private static int joinedLayout, joinedMode, joinedCount;
+
+	private static void uploadJoined() {
+		if (joinedCount == 0) return;
+		compiling.add(new long[]{Native.uploadMesh(joinedLayout, MemoryUtil.memAddress0(joined), joinedCount), joinedMode});
+		joinedCount = 0;
 	}
 	// ---- 1.7.10: what vanilla calls directly, since it has no GlStateManager ----
 

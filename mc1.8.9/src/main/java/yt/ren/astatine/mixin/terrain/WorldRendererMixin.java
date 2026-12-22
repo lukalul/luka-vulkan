@@ -246,12 +246,14 @@ public abstract class WorldRendererMixin {
 			return;
 		}
 		Shaderpacks.phase(WorldRenderingPhase.ENTITIES);
+		yt.ren.astatine.render.geometry.ItemMeshes.entityPass = true;
 		Native.beginCapture();
 	}
 
 	@Inject(method = "renderEntities", at = @At("RETURN"))
 	private void astatine$endEntities(Entity camera, Culler culler, float tickDelta, CallbackInfo callback) {
 		Native.endCapture();
+		yt.ren.astatine.render.geometry.ItemMeshes.entityPass = false;
 		Shaderpacks.phase(WorldRenderingPhase.NONE);
 	}
 

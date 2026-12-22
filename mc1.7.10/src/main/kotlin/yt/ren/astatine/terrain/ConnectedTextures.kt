@@ -287,6 +287,10 @@ object ConnectedTextures {
 
     // ---------------------------------------------------------------- per face
 
+    /** Whether any rule names this block or this texture. */
+    fun covers(block: Block, original: Sprite): Boolean =
+        ((block as Any) as? CtmSlot)?.`astatine$ctm`() is CtmBlockRules || ((original as Any) as? CtmSlot)?.`astatine$ctm`() is CtmTextureRules
+
     /**
      * The sprite to draw on one face. Runs on the game thread and on terrain workers; reads only what [bake] published.
      * Neighbour reads are never wrapped in a catch: a worker's section copy throws when read past its border, and the

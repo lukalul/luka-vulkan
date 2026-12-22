@@ -64,6 +64,8 @@ namespace at {
 
         VkImageView view(u32 levels);
 
+        u64 findHandle();
+
         i32 minFilter = 0x2702;
         i32 magFilter = 0x2601;
         i32 wrapS = 0x2901;
@@ -77,5 +79,10 @@ namespace at {
         u32 cachedLevels[CACHE_SIZE] = {};
         u64 cachedHandles[CACHE_SIZE] = {EMPTY, EMPTY, EMPTY, EMPTY};
         int cacheCursor = 0;
+
+        // What handle() answered last, while nothing it depends on has changed; EMPTY when it has.
+        u64 lastHandle = EMPTY;
+        i32 lastMaxLevel = 0;
+        float lastAnisotropy = 0.0f;
     };
 } // namespace at

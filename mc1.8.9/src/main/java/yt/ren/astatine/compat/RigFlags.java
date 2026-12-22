@@ -29,6 +29,9 @@ public final class RigFlags {
 	/** Shader packs: glint, mob eye glow and sign text are not drawn into the shadow map; they cannot change a shadow (2026-12-09). */
 	public static volatile boolean SHADOW_SKIP = on("ASTATINE_SHADOW_SKIP");
 
+	/** Held and dropped items without half-transparent pixels are drawn without blending (ItemRendererMeshMixin). */
+	public static volatile boolean SOLID_ITEMS = on("ASTATINE_SOLID_ITEMS");
+
 	private RigFlags() {
 	}
 
@@ -64,6 +67,7 @@ public final class RigFlags {
 			case "BIND_CACHE": BIND_CACHE = bool(value); break;
 			case "FAST_PARTS": FAST_PARTS = bool(value); break;
 			case "ITEM_MESHES": ITEM_MESHES = bool(value); break;
+			case "SOLID_ITEMS": SOLID_ITEMS = bool(value); break;
 			case "SIGN_LOD": SIGN_LOD = bool(value); break;
 			case "SHADOW_SKIP": SHADOW_SKIP = bool(value); break;
 			case "GREEDY": System.setProperty("luka.greedyMeshing", String.valueOf(bool(value))); break; // TerrainRenderer.updateGreedy picks it up
@@ -93,7 +97,7 @@ public final class RigFlags {
 	/** Every switch and its value now. */
 	public static String list() {
 		return "TEXT_CACHE=" + TEXT_CACHE + " TICK_LIGHT=" + TICK_LIGHT + " BIND_CACHE=" + BIND_CACHE + " FAST_PARTS=" + FAST_PARTS
-			+ " ITEM_MESHES=" + ITEM_MESHES + " SIGN_LOD=" + SIGN_LOD + " SHADOW_SKIP=" + SHADOW_SKIP + " SIGN_LOD_PX=" + SIGN_LOD_PX + " BAKE_SIGN_TEXT=" + BAKE_SIGN_TEXT + " SKULL_CACHE=" + SKULL_CACHE
+			+ " ITEM_MESHES=" + ITEM_MESHES + " SOLID_ITEMS=" + SOLID_ITEMS + " SIGN_LOD=" + SIGN_LOD + " SHADOW_SKIP=" + SHADOW_SKIP + " SIGN_LOD_PX=" + SIGN_LOD_PX + " BAKE_SIGN_TEXT=" + BAKE_SIGN_TEXT + " SKULL_CACHE=" + SKULL_CACHE
 			+ " BAKE_BLOCK_ENTITIES=" + BAKE_BLOCK_ENTITIES + " " + Native.describeFlags();
 	}
 }

@@ -5,6 +5,7 @@
 #include "render/targets.h"
 #include "render/texture.h"
 #include "backend/backend.h"
+#include "vulkan/pipeline_cache.h"
 #include "backend/descriptors.h"
 #include "backend/encoder.h"
 #include "backend/mipmaps.h"
@@ -497,7 +498,7 @@ namespace {
         info.pDynamicState = &dynamic;
         info.layout = depthCopy.layout;
         info.renderPass = backend.passes->get(nullptr, 0, format, nullptr, VK_ATTACHMENT_LOAD_OP_LOAD, VK_IMAGE_LAYOUT_GENERAL);
-        VkResult result = vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, nullptr, &depthCopy.pipeline);
+        VkResult result = backend.pipelineCache->create(info, &depthCopy.pipeline);
         vkDestroyShaderModule(device, modules[0], nullptr);
         vkDestroyShaderModule(device, modules[1], nullptr);
         if (result != VK_SUCCESS) {

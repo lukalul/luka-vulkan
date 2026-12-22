@@ -1,10 +1,16 @@
 package yt.ren.astatine.render.geometry
 
 import net.minecraft.client.render.model.block.BakedModel
+import net.minecraft.client.render.model.block.BakedQuad
+import net.minecraft.client.render.texture.TextureAtlas
 import net.minecraft.client.render.vertex.BufferBuilder
 import net.minecraft.item.ItemStack
 import net.minecraft.util.math.Direction
+import org.lwjgl.opengl.GL11
+import yt.ren.astatine.mixin.texture.TextureAtlasAccessor
+import yt.ren.astatine.render.DrawState
 import yt.ren.astatine.render.GL
+import yt.ren.astatine.shaderpack.Shaderpacks
 import java.util.IdentityHashMap
 
 /**
@@ -27,7 +33,21 @@ object ItemMeshes {
         var keys = LongArray(2)
         var meshes = LongArray(2)
         var size = 0
+
+        /** Whether no pixel of the model is half-transparent: 1 yes, 0 no, -1 not looked at yet. */
+        var solid = -1
     }
+
+    /** Set while the world's entities are drawn. */
+    @JvmField
+    var entityPass = false
+
+    private const val CELL = 16
+
+    /** The atlas in cells of 16 pixels: true where a texture with half-transparent pixels lies. */
+    private var seeThrough: BooleanArray? = null
+    private var cellsAcross = 0
+    private var cellsDown = 0
 
     private val entries = IdentityHashMap<BakedModel, Entry>()
     private var count = 0
@@ -92,11 +112,62 @@ object ItemMeshes {
         count++
     }
 
+    /** Whether the usual blending is on (by the texture's alpha), which leaves a pixel with full alpha as it is. */
+    @JvmStatic
+    fun blendsPlainly(): Boolean = DrawState.blend() && GL.blendValue(0) == GL11.GL_SRC_ALPHA && GL.blendValue(1) == GL11.GL_ONE_MINUS_SRC_ALPHA &&
+        !Shaderpacks.isWorldActive()
+
+    /** Whether every pixel the model can show is either solid or not there at all. */
+    @JvmStatic
+    fun solid(model: BakedModel): Boolean {
+        val entry = entry(model)
+        if (entry.solid < 0) entry.solid = if (looksSolid(model)) 1 else 0
+        return entry.solid == 1
+    }
+
+    private fun looksSolid(model: BakedModel): Boolean {
+        val cells = seeThrough ?: return false
+        fun solid(quads: List<BakedQuad>) = quads.all { quad ->
+            val data = quad.vertices
+            var u = 0f
+            var v = 0f
+            for (corner in 0 until 4) {
+                u += Float.fromBits(data[corner * 7 + 4])
+                v += Float.fromBits(data[corner * 7 + 5])
+            }
+            val x = (u / 4 * cellsAcross).toInt()
+            val y = (v / 4 * cellsDown).toInt()
+            x in 0 until cellsAcross && y in 0 until cellsDown && !cells[y * cellsAcross + x]
+        }
+        return Direction.entries.all { solid(model.getQuads(it)) } && solid(model.quads)
+    }
+
+    /** Reads which textures have half-transparent pixels. Right after the atlas is stitched: mods throw the pictures away later. */
+    @JvmStatic
+    fun readAtlas(atlas: TextureAtlas) {
+        val sprites = (atlas as TextureAtlasAccessor).`astatine$stitchedSprites`().values
+        val any = sprites.firstOrNull { it.uMax > it.uMin && it.vMax > it.vMin } ?: return
+        cellsAcross = Math.round(any.width / (any.uMax - any.uMin) / CELL)
+        cellsDown = Math.round(any.height / (any.vMax - any.vMin) / CELL)
+        val cells = BooleanArray(cellsAcross * cellsDown)
+        for (sprite in sprites) {
+            // no picture data to look at counts as half-transparent
+            var partly = sprite.frameCount == 0
+            for (i in 0 until sprite.frameCount) partly = partly || sprite.getFrame(i)[0].any { (it ushr 24) in 1..254 }
+            if (!partly) continue
+            for (y in sprite.y / CELL..(sprite.y + sprite.height - 1) / CELL) for (x in sprite.x / CELL..(sprite.x + sprite.width - 1) / CELL) {
+                if (x in 0 until cellsAcross && y in 0 until cellsDown) cells[y * cellsAcross + x] = true
+            }
+        }
+        seeThrough = cells
+    }
+
     /** Models are rebuilt on a resource reload, so the old meshes can never be reached again. */
     @JvmStatic
     fun clear() {
         for (entry in entries.values) for (i in 0 until entry.size) GL.releaseMesh(entry.meshes[i])
         entries.clear()
+        seeThrough = null
         count = 0
         lastModel = null
         lastEntry = null

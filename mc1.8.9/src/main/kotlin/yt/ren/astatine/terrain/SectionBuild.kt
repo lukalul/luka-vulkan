@@ -3,6 +3,7 @@ package yt.ren.astatine.terrain
 import net.minecraft.block.Block
 import net.minecraft.block.LiquidBlock
 import net.minecraft.block.entity.BlockEntity
+import net.minecraft.block.state.BlockState
 import net.minecraft.client.render.block.entity.BlockEntityRenderDispatcher
 import net.minecraft.util.math.BlockPos
 import net.minecraft.util.math.Direction
@@ -37,6 +38,39 @@ class SectionBuild(
             throw throwable
         }
         Native.terrainBuild(snapshot)
+    }
+
+    /**
+     * luka: LiquidBlock.getFlowAngle without the dozen positions and vectors it makes for every block. The part of the
+     * game's rule for falling liquid only tilts the flow downwards, which the angle does not show.
+     */
+    private fun flowAngle(liquid: LiquidBlock, state: BlockState, pos: BlockPos, at: BlockPos.Mutable): Float {
+        val own = state.get(LiquidBlock.LEVEL).let { if (it >= 8) 0 else it }
+        var dx = 0
+        var dz = 0
+        for (direction in DIRECTIONS) {
+            if (direction.offsetY != 0) continue
+            at.set(pos.x + direction.offsetX, pos.y, pos.z + direction.offsetZ)
+            val beside = slice.getBlockState(at)
+            var level = level(liquid, beside)
+            var step = level - own
+            if (level < 0) {
+                if (beside.block.material.blocksMovement()) continue
+                at.set(at.x, pos.y - 1, at.z)
+                level = level(liquid, slice.getBlockState(at))
+                if (level < 0) continue
+                step = level - (own - 8)
+            }
+            dx += direction.offsetX * step
+            dz += direction.offsetZ * step
+        }
+        if (dx == 0 && dz == 0) return -1000f
+        return (kotlin.math.atan2(dz.toDouble(), dx.toDouble()) - Math.PI / 2).toFloat()
+    }
+
+    private fun level(liquid: LiquidBlock, state: BlockState): Int {
+        if (state.block.material !== liquid.material) return -1
+        return state.get(LiquidBlock.LEVEL).let { if (it >= 8) 0 else it }
     }
 
     private fun resolve(snapshot: Long) {
@@ -96,8 +130,12 @@ class SectionBuild(
                 neighbor.set(pos.x, pos.y + 1, pos.z)
                 if (faces and (1 shl 1) != 0 && liquid.isNeighboringGap(slice, neighbor)) faces = faces or (1 shl 6)
                 Memory.putByte(snapshot + Snapshots.FACES + index, faces.toByte())
-                Memory.putFloat(snapshot + Snapshots.FLOWS + index * 4L, LiquidBlock.getFlowAngle(slice, pos, block.material).toFloat())
-                Memory.putInt(snapshot + Snapshots.TINTS + index * 4L, liquid.getColorTint(slice, pos))
+                // luka: inside a body of water nothing is drawn, and only a visible top uses the flow
+                if (faces != 0) {
+                    val flow = if (faces and (1 shl 1) != 0) flowAngle(liquid, state, pos, neighbor) else -1000f
+                    Memory.putFloat(snapshot + Snapshots.FLOWS + index * 4L, flow)
+                    Memory.putInt(snapshot + Snapshots.TINTS + index * 4L, liquid.getColorTint(slice, pos))
+                }
                 overrides = Snapshots.OVERRIDE_FACES or Snapshots.OVERRIDE_FLOW or Snapshots.OVERRIDE_TINT
             } else {
                 if (java and TerrainTables.VIRTUAL != 0) {

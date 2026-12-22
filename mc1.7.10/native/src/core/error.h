@@ -21,6 +21,12 @@ namespace at {
         VkResult result;
     };
 
+    /** No room on the card or in the PC for it now; not a broken device. */
+    inline bool outOfMemory(const VulkanError &error) {
+        return error.result == VK_ERROR_OUT_OF_DEVICE_MEMORY || error.result == VK_ERROR_OUT_OF_HOST_MEMORY ||
+               error.result == VK_ERROR_TOO_MANY_OBJECTS;
+    }
+
     [[noreturn]] inline void fail(const std::string &message) {
         throw Error(message);
     }

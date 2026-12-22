@@ -7,7 +7,7 @@
 
 namespace at::flags {
     namespace {
-        const char *const NAMES[COUNT] = {"RASTER_CULL", "RASTER_BUDGET_US", "SPLIT", "DIRECT", "NEAR_FIRST", "PRESENT_EVERY", "PRESENT_DEFER", "FAIL_PICTURES", "PRESENT_GAP_US"};
+        const char *const NAMES[COUNT] = {"RASTER_CULL", "RASTER_BUDGET_US", "SPLIT", "DIRECT", "NEAR_FIRST", "PRESENT_EVERY", "PRESENT_DEFER", "FAIL_PICTURES", "FAIL_TERRAIN", "FAIL_SCALE", "CIRCLE", "PRESENT_GAP_US", "GROUP_LIGHT"};
 
         int initial(Id id) {
             auto env = [](const char *name) -> const char * { return std::getenv(name); };
@@ -64,6 +64,18 @@ namespace at::flags {
                     const char *v = env("ASTATINE_PRESENT_GAP_US");
                     if (!v || !*v) return 1000;
                     return std::clamp(std::atoi(v), 0, 1500);
+                }
+                case GROUP_LIGHT: {
+                    const char *v = env("ASTATINE_GROUP_LIGHT");
+                    return v && (std::strcmp(v, "0") == 0 || std::strcmp(v, "off") == 0) ? 0 : 1;
+                }
+                case CIRCLE: {
+                    const char *v = env("ASTATINE_CIRCLE");
+                    return v && (std::strcmp(v, "0") == 0 || std::strcmp(v, "off") == 0) ? 0 : 1;
+                }
+                case FAIL_TERRAIN: {
+                    const char *v = env("ASTATINE_FAIL_TERRAIN");
+                    return v ? std::max(0, std::atoi(v)) : 0;
                 }
                 default: return 0;
             }

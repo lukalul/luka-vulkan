@@ -18,6 +18,10 @@ namespace at {
     }
 }
 
+namespace at {
+    class PipelineCache;
+}
+
 namespace at::backend {
     class RenderPassCache;
     class Synchronization;
@@ -73,6 +77,8 @@ namespace at::backend {
         bool tessellationShaders = false;
         bool updateAfterBind = false;
 
+        /** luka: every pipeline of the shader pack side goes through this one, kept in pipelines.bin.packs. */
+        std::unique_ptr<PipelineCache> pipelineCache;
         std::unique_ptr<RenderPassCache> passes;
         std::unique_ptr<Synchronization> sync;
         std::unique_ptr<TransientMemory> transient;

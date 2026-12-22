@@ -25,6 +25,13 @@ public abstract class TextureAtlasMixin {
 		yt.ren.astatine.terrain.BakedBlockEntities.registerSprites((TextureAtlas) (Object) this);
 	}
 
+	/** luka: a shader pack's bump and shine maps follow the layout of the atlas. */
+	@Inject(method = "loadAndStitch", at = @At("RETURN"))
+	private void astatine$stitched(ResourceManager manager, CallbackInfo callback) {
+		ItemMeshes.readAtlas((TextureAtlas) (Object) this);
+		yt.ren.astatine.shaderpack.PbrTextures.onStitched((TextureAtlas) (Object) this);
+	}
+
 	/** Connected texture tiles live outside textures/, so their sprite name is already the whole path. */
 	@Inject(method = "getResourceId", at = @At("HEAD"), cancellable = true)
 	private void astatine$tilePath(Identifier id, int mipLevel, CallbackInfoReturnable<Identifier> callback) {
