@@ -17,6 +17,7 @@
 #ifdef _WIN32
 #include <io.h>
 #include <process.h>
+#include <windows.h>
 #else
 #include <unistd.h>
 #endif
@@ -84,6 +85,65 @@ namespace at {
         return false;
     }
 
+    // Rig switch: ASTATINE_TEST_PIPELINE_FAULT=<n> makes the n-th pipeline of the run die in the "driver"; =<n>! also when
+    // it is made again.
+    static bool testFault(bool again) {
+        static const char *wanted = std::getenv("ASTATINE_TEST_PIPELINE_FAULT");
+        if (!wanted || !*wanted) return false;
+        static std::atomic<int> calls{0};
+        static thread_local bool chosen = false;
+        if (again) return chosen && std::strchr(wanted, '!');
+        chosen = calls.fetch_add(1) + 1 == std::atoi(wanted);
+        return chosen;
+    }
+
+    // No C++ objects in here: MSVC does not allow them next to __try.
+    template<typename Info, typename Call>
+    static VkResult callDriver(VkDevice device, VkPipelineCache cache, const Info *info, VkPipeline *pipeline, Call call,
+                               bool fault, bool *died) {
+#ifdef _WIN32
+        __try {
+            if (fault) *reinterpret_cast<volatile int *>(8) = 1;
+            return call(device, cache, 1, info, nullptr, pipeline);
+        } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION || GetExceptionCode() == EXCEPTION_ILLEGAL_INSTRUCTION
+                        ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
+            *died = true;
+            return VK_ERROR_UNKNOWN;
+        }
+#else
+        (void) fault;
+        (void) died;
+        return call(device, cache, 1, info, nullptr, pipeline);
+#endif
+    }
+
+    template<typename Info, typename Call>
+    VkResult PipelineCache::guarded(Info &info, VkPipeline *pipeline, Call call) {
+        bool died = false;
+        *pipeline = VK_NULL_HANDLE;
+        const bool careful = broken.load(std::memory_order_acquire);
+        if (careful) info.flags |= VK_PIPELINE_CREATE_DISABLE_OPTIMIZATION_BIT;
+        VkResult result = callDriver(device.handle, careful ? VK_NULL_HANDLE : cache, &info, pipeline, call, testFault(false), &died);
+        if (!died) return result;
+        *pipeline = VK_NULL_HANDLE;
+        if (careful) return VK_ERROR_UNKNOWN;
+        faulted();
+        died = false;
+        info.flags |= VK_PIPELINE_CREATE_DISABLE_OPTIMIZATION_BIT;
+        result = callDriver(device.handle, VK_NULL_HANDLE, &info, pipeline, call, testFault(true), &died);
+        if (died) *pipeline = VK_NULL_HANDLE;
+        crash::note(died ? "pipeline died twice" : "pipeline made again", static_cast<long long>(result));
+        return result;
+    }
+
+    // The cache is not touched again, and its file is started over at the next start.
+    void PipelineCache::faulted() {
+        if (broken.exchange(true, std::memory_order_acq_rel)) return;
+        log::warn("The graphics driver crashed while it compiled a shader; compiling the rest without its cache and optimization");
+        std::error_code ignored;
+        std::filesystem::remove(file, ignored);
+    }
+
     PipelineCache::PipelineCache(const Device &device, std::string path) : device(device), file(std::move(path)) {
         // rig switch: write sooner
         if (const char *wanted = std::getenv("ASTATINE_CACHE_SAVE_MS"); wanted && *wanted)
@@ -120,7 +180,7 @@ namespace at {
         } catch (const std::exception &error) {
             log::warn("Unable to save the pipeline cache: %s", error.what());
         }
-        vkDestroyPipelineCache(device.handle, cache, nullptr);
+        if (!broken) vkDestroyPipelineCache(device.handle, cache, nullptr);
     }
 
     // The driver has to check the header as well, but not every driver survives a file it did not write itself.
@@ -161,7 +221,7 @@ namespace at {
         VkPipelineCreationFeedback feedback{};
         u64 nanos = 0;
         VkResult result = timed(device, info, feedback, nanos, [&] {
-            return vkCreateGraphicsPipelines(device.handle, cache, 1, &info, nullptr, pipeline);
+            return guarded(info, pipeline, vkCreateGraphicsPipelines);
         });
         if (result == VK_SUCCESS) made(nanos, feedback);
         return result;
@@ -171,7 +231,7 @@ namespace at {
         VkPipelineCreationFeedback feedback{};
         u64 nanos = 0;
         VkResult result = timed(device, info, feedback, nanos, [&] {
-            return vkCreateComputePipelines(device.handle, cache, 1, &info, nullptr, pipeline);
+            return guarded(info, pipeline, vkCreateComputePipelines);
         });
         if (result == VK_SUCCESS) made(nanos, feedback);
         return result;
@@ -223,6 +283,7 @@ namespace at {
     void PipelineCache::save() {
         std::lock_guard guard(writing);
         if (alongside) alongside();
+        if (broken) return;
         u64 started = prof::now();
         std::vector<char> bytes;
         VkResult result = VK_INCOMPLETE;

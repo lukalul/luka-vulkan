@@ -384,8 +384,15 @@ namespace at {
         }
         integrate();
         if (u64 found = pipelines.get(key)) return reinterpret_cast<VkPipeline>(found);
+        if (dead.contains(key)) check(VK_ERROR_UNKNOWN, "vkCreateGraphicsPipelines");
         pass.compatible();
-        VkPipeline pipeline = compile(key, vertexLayout, pass);
+        VkPipeline pipeline;
+        try {
+            pipeline = compile(key, vertexLayout, pass);
+        } catch (const VulkanError &error) {
+            if (error.result == VK_ERROR_UNKNOWN) dead.insert(key);
+            throw;
+        }
         pipelines.put(key, reinterpret_cast<u64>(pipeline));
         std::lock_guard guard(lock);
         if (knownSet.insert(key).second) known.push_back(key);
@@ -528,6 +535,8 @@ namespace at {
         info.layout = layout;
         info.renderPass = pass.compatible();
         info.subpass = 0;
+        // names the pipeline in the crash file: a driver's shader compiler can die on one combination only
+        crash::note("make pipeline", static_cast<long long>(key), vertexLayout.shaderMask, vertexLayout.stride, custom);
         VkPipeline pipeline;
         check(cache->create(info, &pipeline), "vkCreateGraphicsPipelines");
         return pipeline;

@@ -116,6 +116,7 @@ namespace at {
         std::vector<u64> known;
         std::unordered_set<u64> knownSet;
         std::unordered_map<u32, const VertexLayout *> knownLayouts; // the vertex layouts the known keys name
+        std::unordered_set<u64> dead; // render thread: the driver cannot make these, not tried again every frame
         bool stopping = false;
         std::vector<std::thread> workers;
     };

@@ -31,7 +31,11 @@ namespace at {
 
         PipelineCache &operator=(const PipelineCache &) = delete;
 
-        /** vkCreateGraphicsPipelines / vkCreateComputePipelines with this cache; any thread. */
+        /**
+         * vkCreateGraphicsPipelines / vkCreateComputePipelines with this cache; any thread. On Windows an access
+         * violation inside the driver's shader compiler does not end the game: the pipeline is made again without the
+         * cache and without optimization, and when that dies too the result is VK_ERROR_UNKNOWN.
+         */
         VkResult create(VkGraphicsPipelineCreateInfo info, VkPipeline *pipeline);
 
         VkResult create(VkComputePipelineCreateInfo info, VkPipeline *pipeline);
@@ -60,6 +64,11 @@ namespace at {
 
         void made(u64 nanos, const VkPipelineCreationFeedback &feedback);
 
+        template<typename Info, typename Call>
+        VkResult guarded(Info &info, VkPipeline *pipeline, Call call);
+
+        void faulted();
+
         void work();
 
         const Device &device;
@@ -75,6 +84,9 @@ namespace at {
         bool changed = false;
         bool stopping = false;
         std::thread writer;
+
+        // set for good once the driver died in a call with the cache: it may have left the cache half changed or locked
+        std::atomic<bool> broken{false};
 
         std::atomic<u32> madeCount{0};
         std::atomic<u32> foundCount{0};
