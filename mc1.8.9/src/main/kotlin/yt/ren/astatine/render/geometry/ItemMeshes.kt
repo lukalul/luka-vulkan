@@ -3,6 +3,7 @@ package yt.ren.astatine.render.geometry
 import net.minecraft.client.render.model.block.BakedModel
 import net.minecraft.client.render.model.block.BakedQuad
 import net.minecraft.client.render.texture.TextureAtlas
+import net.minecraft.client.render.texture.TextureAtlasSprite
 import net.minecraft.client.render.vertex.BufferBuilder
 import net.minecraft.item.ItemStack
 import net.minecraft.util.math.Direction
@@ -10,6 +11,7 @@ import org.lwjgl.opengl.GL11
 import yt.ren.astatine.mixin.texture.TextureAtlasAccessor
 import yt.ren.astatine.render.DrawState
 import yt.ren.astatine.render.GL
+import yt.ren.astatine.shaderpack.PbrTextures
 import yt.ren.astatine.shaderpack.Shaderpacks
 import java.util.IdentityHashMap
 
@@ -160,6 +162,20 @@ object ItemMeshes {
             }
         }
         seeThrough = cells
+    }
+
+    /** Pictures were exchanged where they lie on the atlas (the Pack Maker does that); called while their pixels are at hand. */
+    @JvmStatic
+    fun picturesChanged(atlas: TextureAtlas, sprites: List<TextureAtlasSprite>) {
+        val cells = seeThrough
+        if (cells != null) for (sprite in sprites) {
+            val partly = sprite.frameCount == 0 || (0 until sprite.frameCount).any { i -> sprite.getFrame(i)[0].any { (it ushr 24) in 1..254 } }
+            for (y in sprite.y / CELL..(sprite.y + sprite.height - 1) / CELL) for (x in sprite.x / CELL..(sprite.x + sprite.width - 1) / CELL) {
+                if (x in 0 until cellsAcross && y in 0 until cellsDown) cells[y * cellsAcross + x] = partly
+            }
+        }
+        for (entry in entries.values) entry.solid = -1
+        PbrTextures.onStitched(atlas)
     }
 
     /** Models are rebuilt on a resource reload, so the old meshes can never be reached again. */
