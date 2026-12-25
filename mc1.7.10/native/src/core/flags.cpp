@@ -71,7 +71,7 @@ namespace at::flags {
                 }
                 case WHOLE_SHEETS: {
                     const char *v = env("ASTATINE_WHOLE_SHEETS");
-                    return v && (std::strcmp(v, "0") == 0 || std::strcmp(v, "off") == 0) ? 0 : 1;
+                    return v ? (std::strcmp(v, "off") == 0 ? 0 : std::max(0, std::min(std::atoi(v), 2))) : 1;
                 }
                 case CIRCLE: {
                     const char *v = env("ASTATINE_CIRCLE");

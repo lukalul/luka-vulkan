@@ -818,6 +818,7 @@ namespace at {
                                  u32) {
         if (!texture->image || width == 0 || height == 0) return;
         if (addToSheet(texture, level, x, y, width, height, source)) return;
+        if (addToKept(texture, level, x, y, width, height, source)) return;
         if (flags::get(flags::WHOLE_SHEETS) && ++piecesRecorded > PIECES_PER_SUBMIT) {
             submitWhy = "flush:many-uploads";
             flush();
@@ -852,20 +853,107 @@ namespace at {
             if (!next.pixels) return false;
             next.texture = texture;
             next.image = image;
+            next.bytes = bytes;
             sheet = std::move(next);
             sheetOpen.store(true);
         }
         if (x < 0 || y < 0 || u32(x) >= levelWidth || u32(y) >= levelHeight) return true; // as in copyStaged
+        writeSheet(sheet, level, x, y, width, height, source);
+        sheet.top[level] = std::min(sheet.top[level], u32(y));
+        sheet.bottom[level] = std::max(sheet.bottom[level], u32(y) + std::min(height, levelHeight - u32(y)));
+        sheet.pieces++;
+        return true;
+    }
+
+    // The place must start inside the level; what reaches past its edge is cut off.
+    void Renderer::writeSheet(Sheet &into, u32 level, i32 x, i32 y, u32 width, u32 height, const u8 *source) {
+        u32 levelWidth = std::max(into.image->width >> level, 1u), levelHeight = std::max(into.image->height >> level, 1u);
         u64 rowBytes = u64(width) * 4;
         u32 columns = std::min(width, levelWidth - u32(x)), rows = std::min(height, levelHeight - u32(y));
-        u8 *pixels = sheet.pixels.get() + sheet.offsets[level];
+        u8 *pixels = into.pixels.get() + into.offsets[level];
         for (u32 row = 0; row < rows; row++) {
             std::memcpy(pixels + (u64(u32(y) + row) * levelWidth + u32(x)) * 4, source + row * rowBytes, u64(columns) * 4);
         }
-        sheet.top[level] = std::min(sheet.top[level], u32(y));
-        sheet.bottom[level] = std::max(sheet.bottom[level], u32(y) + rows);
-        sheet.pieces++;
+    }
+
+    bool Renderer::keepsSheets() const {
+        int mode = flags::get(flags::WHOLE_SHEETS);
+        return mode == 2 || (mode == 1 && contextValue->device->vendorId == 0x5143);
+    }
+
+    bool Renderer::addToKept(Texture *texture, u32 level, i32 x, i32 y, u32 width, u32 height, const u8 *source) {
+        if (kept.empty()) return false;
+        if (!keepsSheets()) { // switched off while running
+            sendKept();
+            kept.clear();
+            return false;
+        }
+        auto found = std::find_if(kept.begin(), kept.end(), [texture](const Sheet &one) { return one.texture == texture; });
+        if (found == kept.end()) return false;
+        GpuImage *image = texture->image;
+        if (found->image != image) {
+            kept.erase(found);
+            return false;
+        }
+        if (level >= image->levels) return false;
+        u32 levelWidth = std::max(image->width >> level, 1u), levelHeight = std::max(image->height >> level, 1u);
+        if (x < 0 || y < 0 || u32(x) >= levelWidth || u32(y) >= levelHeight) return true; // as in copyStaged
+        writeSheet(*found, level, x, y, width, height, source);
+        u32 across = (levelWidth + SHEET_CELL - 1) / SHEET_CELL, down = (levelHeight + SHEET_CELL - 1) / SHEET_CELL;
+        std::vector<u8> &changed = found->changed[level];
+        if (changed.empty()) changed.assign(u64(across) * down, 0);
+        u32 right = std::min(u32(x) + width, levelWidth) - 1, bottom = std::min(u32(y) + height, levelHeight) - 1;
+        for (u32 row = u32(y) / SHEET_CELL; row <= bottom / SHEET_CELL; row++) {
+            for (u32 column = u32(x) / SHEET_CELL; column <= right / SHEET_CELL; column++) changed[u64(row) * across + column] = 1;
+        }
+        found->waiting = true;
+        found->pieces++;
+        sheetOpen.store(true);
         return true;
+    }
+
+    void Renderer::sendKept() {
+        for (Sheet &one: kept) {
+            if (!one.waiting) continue;
+            one.waiting = false;
+            u32 copies = 0;
+            for (u32 level = 0; level < one.image->levels; level++) {
+                std::vector<u8> &changed = one.changed[level];
+                if (changed.empty()) continue;
+                u32 levelWidth = std::max(one.image->width >> level, 1u), levelHeight = std::max(one.image->height >> level, 1u);
+                u32 across = (levelWidth + SHEET_CELL - 1) / SHEET_CELL, down = (levelHeight + SHEET_CELL - 1) / SHEET_CELL;
+                for (u32 row = 0; row < down; row++) {
+                    for (u32 column = 0; column < across; column++) {
+                        if (!changed[u64(row) * across + column]) continue;
+                        u32 end = column;
+                        while (end < across && changed[u64(row) * across + end]) changed[u64(row) * across + end++] = 0;
+                        u32 x = column * SHEET_CELL, y = row * SHEET_CELL;
+                        u32 width = std::min(end * SHEET_CELL, levelWidth) - x, rows = std::min(SHEET_CELL, levelHeight - y);
+                        u64 rowBytes = u64(width) * 4;
+                        VkBuffer buffer;
+                        u64 offset;
+                        u8 *address = stage(rowBytes * rows, buffer, offset);
+                        const u8 *pixels = one.pixels.get() + one.offsets[level];
+                        for (u32 line = 0; line < rows; line++) {
+                            std::memcpy(address + line * rowBytes, pixels + (u64(y + line) * levelWidth + x) * 4, rowBytes);
+                        }
+                        copyStaged(one.texture, level, static_cast<i32>(x), static_cast<i32>(y), width, rows, buffer, offset);
+                        copies++;
+                        column = end;
+                    }
+                }
+            }
+            static u32 printed = 0;
+            if (one.pieces > 256 && printed < 4) {
+                printed++;
+                crash::note("sent sheet changes", one.image->width, one.image->height, one.pieces, copies);
+                std::fprintf(stderr, "[luka-vulkan] sheet %ux%u: %u changed pieces sent in %u copies\n", one.image->width,
+                             one.image->height, one.pieces, copies);
+                std::fflush(stderr);
+            }
+            one.pieces = 0;
+        }
+        if (!sheet.texture) sheetOpen.store(false);
     }
 
     void Renderer::finishSheet() {
@@ -897,6 +985,12 @@ namespace at {
                          done.pieces, copies);
             std::fflush(stderr);
         }
+        u64 held = done.bytes;
+        for (const Sheet &one: kept) held += one.bytes;
+        if (keepsSheets() && held <= SHEET_BYTES) {
+            done.pieces = 0;
+            kept.push_back(std::move(done));
+        }
     }
 
     void Renderer::copyStaged(Texture *texture, u32 level, i32 x, i32 y, u32 width, u32 height, VkBuffer buffer,
@@ -912,6 +1006,7 @@ namespace at {
         bool inlineCopy = texture->usedSerial == serial;
         if (inlineCopy) endPass();
         VkCommandBuffer commands = inlineCopy ? main : setup;
+        (inlineCopy ? mainCopies : setupCopies)++;
         if (VkImageLayout oldLayout = inlineCopy ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : texture->layout; oldLayout != VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL) {
             imageBarrier(commands, image->handle, VK_IMAGE_ASPECT_COLOR_BIT, image->levels, oldLayout,
                          VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
@@ -938,6 +1033,7 @@ namespace at {
         GpuImage *image = texture->image;
         if (!image || level >= image->levels) return;
         crash::note("copy from target", x, y, width, height);
+        dropSheet(texture); // its copy in memory would miss this
         {
             // a copy is cut to the part that lies inside both images, as glCopyTexSubImage2D leaves the rest alone
             i32 sourceWidth = static_cast<i32>(target->width()), sourceHeight = static_cast<i32>(target->height());
@@ -1390,6 +1486,31 @@ namespace at {
         }
     }
 
+    // Says in the crash report which command buffer the driver could not finish, and how many copies were in it.
+    void Renderer::endCommands(VkCommandBuffer commands, u32 which) {
+        const u64 began = prof::now();
+        VkResult result = vkEndCommandBuffer(commands);
+        const u64 took = (prof::now() - began) / 1000000;
+        if (result != VK_SUCCESS || took >= 250) {
+            crash::note(which ? "ended drawing (result, ms, copies)" : "ended setup (result, ms, copies)",
+                        static_cast<i64>(result), took, which ? mainCopies : setupCopies, submissions);
+            std::fprintf(stderr, "[luka-vulkan] ending the %s commands: result %d, %llu ms, %u + %u picture copies, %s\n",
+                         which ? "drawing" : "setup", static_cast<int>(result), static_cast<unsigned long long>(took),
+                         setupCopies, mainCopies, submitWhy);
+            std::fflush(stderr);
+        }
+        check(result, "vkEndCommandBuffer");
+    }
+
+    void Renderer::noteCopies() {
+        if (setupCopies + mainCopies <= 256) return;
+        static u32 noted = 0;
+        if (noted++ >= 8) return;
+        crash::note("many picture copies", setupCopies, mainCopies, submissions, 0);
+        std::fprintf(stderr, "[luka-vulkan] %u + %u picture copies in one submission (%s)\n", setupCopies, mainCopies, submitWhy);
+        std::fflush(stderr);
+    }
+
     void Renderer::ensureRecording() {
         if (!recording) beginRecording();
     }
@@ -1458,6 +1579,7 @@ namespace at {
         recording = true;
         serial++;
         piecesRecorded = 0;
+        setupCopies = mainCopies = 0;
         fixedSetsBound = true;
         boundPipeline = VK_NULL_HANDLE;
         recordIndex = -1;
@@ -1508,8 +1630,9 @@ namespace at {
             vkCmdWriteTimestamp(main, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, frame->timestamps, 1);
             frame->timed = true;
         }
-        check(vkEndCommandBuffer(setup), "vkEndCommandBuffer");
-        check(vkEndCommandBuffer(main), "vkEndCommandBuffer");
+        noteCopies();
+        endCommands(setup, 0);
+        endCommands(main, 1);
         VkCommandBuffer buffers[2] = {setup, main};
         VkSubmitInfo info{VK_STRUCTURE_TYPE_SUBMIT_INFO};
         info.commandBufferCount = 2;

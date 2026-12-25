@@ -29,7 +29,7 @@ namespace at::flags {
         SOLID_FACES,      // ASTATINE_SOLID_FACES: 1 = faces without holes of see-through blocks join the solid layer (default); meshes built later
         MERGE_NEAR,       // ASTATINE_MERGE_NEAR: 1 = equal solid faces are joined at any distance, 0 = only past LEAF_LOD (default); meshes built later
         TRACE_DRAWS,      // diagnostic (needs ASTATINE_PROFILE): N = print the card time of every single draw of N frames
-        WHOLE_SHEETS,     // ASTATINE_WHOLE_SHEETS: 1 = a big picture filled in small pieces is put together first and sent whole (default)
+        WHOLE_SHEETS,     // ASTATINE_WHOLE_SHEETS: 1 = a big picture filled in small pieces is put together first and sent whole (default), 2 = and later pieces are collected too (always so on Qualcomm)
         COUNT
     };
 

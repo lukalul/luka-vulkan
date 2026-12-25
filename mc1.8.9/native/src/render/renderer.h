@@ -170,13 +170,34 @@ namespace at {
             u64 offsets[17] = {};
             u32 top[17] = {}, bottom[17] = {}; // the rows written so far
             u32 pieces = 0;
+            u64 bytes = 0;
+            std::vector<u8> changed[17];       // a kept sheet: the cells written since it was last sent
+            bool waiting = false;              // any of them set
         };
 
         bool addToSheet(Texture *texture, u32 level, i32 x, i32 y, u32 width, u32 height, const u8 *source);
 
         void finishSheet();
 
-        void dropSheet(const Texture *texture) { if (sheet.texture == texture) { sheet = {}; sheetOpen.store(false); } }
+        void dropSheet(const Texture *texture) {
+            if (sheet.texture == texture) { sheet = {}; sheetOpen.store(false); }
+            std::erase_if(kept, [texture](const Sheet &one) { return one.texture == texture; });
+        }
+
+        /*
+         * luka: moving block pictures are written again on every game tick, one small copy per picture and mip level,
+         * and a frame after a long wait runs ten ticks: with a pack whose connected textures move that is again
+         * thousands of copies, which the same driver does not survive. There a sheet stays in memory after it was sent,
+         * later pieces go into that copy, and what changed is sent in squares of SHEET_CELL before the next command
+         * that can use the picture. WHOLE_SHEETS: 1 = kept on Qualcomm only, 2 = kept everywhere.
+         */
+        bool keepsSheets() const;
+
+        bool addToKept(Texture *texture, u32 level, i32 x, i32 y, u32 width, u32 height, const u8 *source);
+
+        void sendKept();
+
+        static void writeSheet(Sheet &into, u32 level, i32 x, i32 y, u32 width, u32 height, const u8 *source);
 
         void copyFromTarget(Texture *texture, u32 level, i32 destinationX, i32 destinationY, i32 x, i32 y, u32 width,
                             u32 height);
@@ -454,6 +475,13 @@ namespace at {
         static constexpr u32 PIECES_PER_SUBMIT = 1024;       // uploads put into one submission before it is sent
         Sheet sheet;                                         // render thread only
         std::atomic<bool> sheetOpen{false};
+        static constexpr u32 SHEET_CELL = 256;
+        std::vector<Sheet> kept;                             // render thread only
+        u32 setupCopies = 0, mainCopies = 0;                 // picture copies in the open command buffers
+
+        void endCommands(VkCommandBuffer commands, u32 which);
+
+        void noteCopies();
         u32 piecesRecorded = 0;
 
         void copyStaged(Texture *texture, u32 level, i32 x, i32 y, u32 width, u32 height, VkBuffer buffer, u64 offset);

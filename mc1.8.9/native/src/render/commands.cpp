@@ -372,6 +372,7 @@ namespace at {
             } else traceDraw("other " + std::to_string(code));
         }
         if (sheet.texture && code != op::TEXTURE_UPLOAD) finishSheet();
+        if (!kept.empty() && code != op::TEXTURE_UPLOAD && code != op::TEXTURE_ALLOCATE && code != op::TERRAIN_UPLOAD) sendKept();
         switch (code) {
             case op::FINISH_SHEET: break;
             case op::DRAW: {
