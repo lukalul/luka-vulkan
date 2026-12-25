@@ -1,5 +1,6 @@
 #version 450
 #extension GL_EXT_nonuniform_qualifier : require
+#extension GL_GOOGLE_include_directive : require
 
 // luka: see terrain_fast.vert.
 
@@ -8,13 +9,16 @@ layout(set = 1, binding = 0) uniform sampler2D textures[TEXTURE_CAPACITY];
 
 layout(location = 0) in vec4 vColor;
 layout(location = 1) in vec2 vTexCoord;
+#ifdef GREEDY
 layout(location = 2) flat in vec3 vFogColor;
 layout(location = 3) flat in ivec2 vTexture;
 layout(location = 4) flat in float vAlphaReference;
-#ifdef GREEDY
 layout(location = 5) flat in uint vTile; // see terrain_fast.vert (GREEDY build only)
 
 const float UV_SCALE = 1.0 / 16384.0;
+#else
+#include "blocks.glsl"
+layout(location = 2) flat in uvec2 vPass;
 #endif
 
 layout(location = 0) out vec4 outColor;
@@ -40,13 +44,16 @@ void main() {
         texel = texture(textures[nonuniformEXT(vTexture.x)], vTexCoord);
     }
 #else
-    texel = texture(textures[nonuniformEXT(vTexture.x)], vTexCoord);
+    environmentIndex = int(vPass.x);
+    vec3 vFogColor = environment.fogColor.rgb;
+    texel = texture(textures[vPass.y & 0xFFFFFFu], vTexCoord); // one atlas for the whole pass
 #endif
 #ifndef NO_DISCARD
 #ifdef GREEDY
     int alphaFunction = vTexture.y & 7;
 #else
-    int alphaFunction = vTexture.y;
+    int alphaFunction = int(vPass.y >> 24);
+    float vAlphaReference = environment.alphaReference.x;
 #endif
     if (alphaFunction == 4) {
         if (texel.a <= vAlphaReference) discard;

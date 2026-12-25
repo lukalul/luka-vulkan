@@ -388,6 +388,10 @@ object TerrainRenderer {
     @JvmStatic
     fun debug(): String = Native.terrainDebug()
 
+    /** Only fancy graphics lay a see-through picture over the sides of grass; without it the block has no holes. */
+    @JvmStatic
+    fun solidGrass(): Boolean = !net.minecraft.client.render.block.BlockRenderer.fancyGraphics && !Shaderpacks.isActive()
+
     const val LAYER_SOLID = 0
     const val LAYER_CUTOUT = 1
     const val LAYER_TRANSLUCENT = 3

@@ -1481,6 +1481,12 @@ namespace at::terrain {
     }
 
     u32 Terrain::draw(u32 layerIndex) {
+        u32 drawn = drawLayer(layerIndex);
+        if (layerIndex == 0) drawn += drawLayer(MERGED);
+        return drawn;
+    }
+
+    u32 Terrain::drawLayer(u32 layerIndex) {
         const std::vector<Section *> &list = shadowView ? shadowLayers[layerIndex] : layerVisible[layerIndex];
         const double viewX = shadowView ? shadowX : cameraX;
         const double viewY = shadowView ? shadowY : cameraY;
@@ -1495,9 +1501,8 @@ namespace at::terrain {
         u64 commandBytes = maxCommands * sizeof(VkDrawIndexedIndirectCommand);
         if (!renderer.prepare(commandBytes + 64, tableBytes)) return 0;
         lap.part(prof::PART + prof::DRAW_BIND);
-        renderer.terrainLayer = static_cast<i32>(layerIndex);
-        // luka: the same condition that marks the draw record greedy below picks the GREEDY shader build
-        renderer.terrainGreedy = layerIndex == 0 && !shadowView && arenaUnits != EXTENDED_UNITS && greedyMeshing.load(std::memory_order_relaxed);
+        renderer.terrainLayer = layerIndex == MERGED ? 0 : static_cast<i32>(layerIndex);
+        renderer.terrainGreedy = layerIndex == MERGED;
         bool bound = renderer.bindState(arenaUnits == EXTENDED_UNITS ? renderer.layouts.extendedTerrain() : renderer.layouts.terrain(),
                                         VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST);
         renderer.terrainGreedy = false;
@@ -1521,9 +1526,6 @@ namespace at::terrain {
                                 (modelView[row] * fraction[0] + modelView[4 + row] * fraction[1] + modelView[8 + row] * fraction[2]);
             }
             std::memcpy(&drawRecord->modelView[12], adjusted, sizeof(adjusted));
-            // luka: the solid layer was meshed greedily: its light bits are repeat counts (terrain_fast.vert)
-            if (layerIndex == 0 && !shadowView && arenaUnits != EXTENDED_UNITS && greedyMeshing.load(std::memory_order_relaxed))
-                drawRecord->textures[2] |= 1 << 29;
         }
         bool facing = !translucent && !shadowView && renderer.state.cullsBack();
 

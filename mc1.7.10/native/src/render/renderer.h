@@ -86,9 +86,10 @@ namespace at {
         // Frames the CPU may have recorded and not yet seen finished by the GPU. luka: three, so a fast game is not
         // held up by the GPU finishing the frame two back (7 to 12 % more frames while flying). See
         // LOW_DELAY_NANOS for when the third one is not used. ASTATINE_FRAMES=2 is the old behaviour.
+        // A fourth keeps the GPU fed above some 2,000 frames a second (+6 % at 1080p); see SHORT_NANOS.
         static inline const u32 FRAMES = [] {
             const char *value = std::getenv("ASTATINE_FRAMES");
-            unsigned long frames = value ? std::strtoul(value, nullptr, 10) : 3;
+            unsigned long frames = value ? std::strtoul(value, nullptr, 10) : 4;
             return static_cast<u32>(frames < 2 ? 2 : frames > 4 ? 4 : frames);
         }();
         static constexpr u64 STREAM_SIZE = 32ull << 20;
@@ -153,6 +154,29 @@ namespace at {
 
         void uploadTexture(Texture *texture, u32 level, i32 x, i32 y, u32 width, u32 height, const u8 *source,
                            u32 rowLength);
+
+        /*
+         * luka: a new picture that is filled in small pieces (the block sheet: one piece per block picture and mip
+         * level, over ten thousand with connected textures) is put together in memory first and then sent in a few big
+         * copies. Sent piece by piece, Qualcomm's driver needs seconds and then fails (vkEndCommandBuffer VkResult -1,
+         * or an access violation inside it). Only for a picture nothing was written to yet; any other command sends it.
+         */
+        struct Sheet {
+            struct Free { void operator()(u8 *at) const { std::free(at); } };
+
+            Texture *texture = nullptr;
+            GpuImage *image = nullptr;
+            std::unique_ptr<u8, Free> pixels;
+            u64 offsets[17] = {};
+            u32 top[17] = {}, bottom[17] = {}; // the rows written so far
+            u32 pieces = 0;
+        };
+
+        bool addToSheet(Texture *texture, u32 level, i32 x, i32 y, u32 width, u32 height, const u8 *source);
+
+        void finishSheet();
+
+        void dropSheet(const Texture *texture) { if (sheet.texture == texture) { sheet = {}; sheetOpen.store(false); } }
 
         void copyFromTarget(Texture *texture, u32 level, i32 destinationX, i32 destinationY, i32 x, i32 y, u32 width,
                             u32 height);
@@ -253,6 +277,7 @@ namespace at {
         VkCommandBuffer commands() const { return main; }
 
         u64 submitCount() const { return submissions; } // luka
+        bool growWanted = false;  // give the draw tables their full size before the next frame
         FrameStream &sectionStream() const { return *sections; }
         FrameStream &recordStream() const { return *records; }
         FrameStream &environmentStream() const { return *environments; }
@@ -419,6 +444,14 @@ namespace at {
 
         void issue(u32 record, u32 firstVertex, VkBuffer indexBuffer, u64 indexOffset);
 
+        static constexpr u32 SHEET_PIXELS = 512 * 512;       // smaller pictures are sent as they come
+        static constexpr u64 SHEET_BYTES = 256ull << 20;     // larger ones too: they would need too much memory
+        static constexpr u64 SHEET_STRIP = 4ull << 20;
+        static constexpr u32 PIECES_PER_SUBMIT = 1024;       // uploads put into one submission before it is sent
+        Sheet sheet;                                         // render thread only
+        std::atomic<bool> sheetOpen{false};
+        u32 piecesRecorded = 0;
+
         void copyStaged(Texture *texture, u32 level, i32 x, i32 y, u32 width, u32 height, VkBuffer buffer, u64 offset);
 
         void copyFromSurface(const GpuImage *image, u32 level, i32 destinationX, i32 destinationY, i32 x, i32 y, u32 width,
@@ -427,6 +460,10 @@ namespace at {
         void uploadQuadIndices();
 
         void createFrameSet();
+        void writeFrameSet();
+        void createTables(bool full);
+        void growTables();
+        bool smallTables = false; // some of the draw tables have the small size
 
         void writeEnvironment(EnvironmentBlock *block, bool flipY);
 
@@ -502,6 +539,8 @@ namespace at {
         // luka: a frame further in flight is a frame of extra delay when the GPU is the slow side. While frames take
         // longer than this, only two are allowed in flight (the frame two back is waited for).
         static constexpr u64 LOW_DELAY_NANOS = 1'000'000;
+        // and only three while they take longer than this: the fourth is for frames so short that it adds no delay to speak of
+        static constexpr u64 SHORT_NANOS = 500'000;
         // luka (2026-12-05): below this frame time a frame whose window image is not free yet is drawn but not shown
         // (Swapchain::acquireOrDefer); the next frame, at most this much later and newer, is shown instead
         static constexpr u64 PRESENT_DEFER_NANOS = 1'000'000;

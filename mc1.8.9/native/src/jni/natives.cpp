@@ -543,6 +543,7 @@ AT_EXPORT(jlongArray, drawBuffers)(JNIEnv *env, jclass) {
     return jvm::handled(env, [&]() -> jlongArray {
         Renderer &renderer = Renderer::get();
         renderer.ensureRecording();
+        renderer.growWanted = true; // a shader pack draws the world several times
         FrameStream &environments = renderer.environmentStream();
         FrameStream &records = renderer.recordStream();
         FrameStream &sections = renderer.sectionStream();

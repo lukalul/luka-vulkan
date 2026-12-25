@@ -2,6 +2,9 @@
 #include "vulkan/frame.h"
 
 #include "core/error.h"
+#include "core/flags.h"
+#include <cstdio>
+#include <map>
 #include "core/log.h"
 #include "vulkan/device.h"
 
@@ -161,6 +164,28 @@ namespace at {
             u64 values[ZONE_CAPACITY];
             if (zoneCount > 1 && vkGetQueryPoolResults(device.handle, zones, 0, zoneCount, sizeof(u64) * zoneCount, values,
                                                        sizeof(u64), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
+                if (!zoneNames.empty()) {
+                    struct Sum { double first = 0; int second = 0; double at = 0; };
+                    static std::map<std::string, Sum> sums;
+                    static int frames = 0;
+                    zoneNames.resize(zoneCount);
+                    for (u32 i = 1; i < zoneCount; i++) {
+                        auto &sum = sums[zoneNames[i]];
+                        sum.first += static_cast<double>((values[i] - values[i - 1]) & device.timestampMask) * device.timestampPeriod / 1000.0;
+                        sum.second++;
+                        sum.at += i;
+                    }
+                    frames++;
+                    if (flags::get(flags::TRACE_DRAWS) <= 0 && frames >= 10) {
+                        for (const auto &[name, sum]: sums) {
+                            std::fprintf(stderr, "[trace] %7.2f us %6.1f x  place %3.0f  %s\n", sum.first / frames, static_cast<double>(sum.second) / frames, sum.at / sum.second, name.c_str());
+                        }
+                        std::fflush(stderr);
+                        sums.clear();
+                        frames = 0;
+                    }
+                }
+                zoneNames.clear();
                 for (u32 i = 1; i < zoneCount; i++) {
                     u64 ticks = (values[i] - values[i - 1]) & device.timestampMask;
                     int bucket = prof::ZONE + zoneKinds[i];
@@ -185,11 +210,12 @@ namespace at {
     }
 
     FrameStream::FrameStream(const Device &device, MemoryAllocator &allocator, u64 frameSize, u32 frames,
-                             VkBufferUsageFlags usage, u64 slack)
+                             VkBufferUsageFlags usage, u64 slack, bool onCard)
         : frameSize(frameSize) {
         buffer = std::make_unique<GpuBuffer>(device, allocator, frameSize * frames + slack, usage,
-                                             VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                                             VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+                                             VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
+                                             (onCard ? VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT : 0),
+                                             VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, false, onCard);
         base = buffer->mapped();
     }
 } // namespace at

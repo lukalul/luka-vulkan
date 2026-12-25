@@ -89,6 +89,8 @@ class SectionBuild(
         if (!present) return
         val baked = BakedBlockEntities.Result()
         val text = TEXT.get().also { it.clear() }
+        val borders = BlockBorders.pairs
+        val sides = CharArray(6)
         for (index in 0 until 4096) {
             val raw = Memory.getChar(states + index * 2L).code
             val java = flags[raw].toInt()
@@ -166,8 +168,18 @@ class SectionBuild(
                 }
                 if (java and TerrainTables.CTM != 0) {
                     val entry = TerrainTables.ctmActual[resolved] ?: TerrainTables.ctmStates[raw]
+                    val at = snapshot + Snapshots.CTM + index * 12L
                     if (entry != null) {
-                        Ctm.fill(slice, entry, raw, pos.x, pos.y, pos.z, snapshot + Snapshots.CTM + index * 12L)
+                        Ctm.fill(slice, entry, raw, pos.x, pos.y, pos.z, at)
+                        overrides = overrides or Snapshots.OVERRIDE_CTM
+                    }
+                    if (borders != null && BlockBorders.has(borders, raw)) {
+                        sides.fill('\u0000')
+                        BlockBorders.fill(slice, pos, raw, sides)
+                        for (face in 0 until 6) {
+                            if (sides[face] != '\u0000') Memory.putChar(at + face * 2L, sides[face])
+                            else if (entry == null) Memory.putChar(at + face * 2L, '\u0000')
+                        }
                         overrides = overrides or Snapshots.OVERRIDE_CTM
                     }
                 }

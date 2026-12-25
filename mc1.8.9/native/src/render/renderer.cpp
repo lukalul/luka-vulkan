@@ -158,20 +158,12 @@ namespace at {
 
         crash::Step streamsStep("frame resources and streams");
         for (u32 i = 0; i < FRAMES; i++) frames.push_back(std::make_unique<FrameResources>(device));
+        createTables(false); // before the big stream, which takes what is left of the fast memory
         stream = std::make_unique<FrameStream>(device, *context.allocator, STREAM_SIZE, FRAMES,
                                                VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
                                                VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT
                                                |
                                                VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
-        records = std::make_unique<FrameStream>(device, *context.allocator, RECORDS_PER_FRAME * sizeof(DrawRecord),
-                                                FRAMES,
-                                                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-        sections = std::make_unique<FrameStream>(device, *context.allocator, SECTIONS_PER_FRAME * sizeof(SectionDraw),
-                                                 FRAMES,
-                                                 VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-        environments = std::make_unique<FrameStream>(device, *context.allocator,
-                                                     ENVIRONMENTS_PER_FRAME * sizeof(EnvironmentBlock), FRAMES,
-                                                     VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
         streamsStep.done();
         crash::Step passesStep("render passes and presenter");
         offscreenDepthPass = std::make_unique<RenderPassType>(device, RenderPassType::Kind::Offscreen, 0,
@@ -828,12 +820,86 @@ namespace at {
     void Renderer::uploadTexture(Texture *texture, u32 level, i32 x, i32 y, u32 width, u32 height, const u8 *source,
                                  u32) {
         if (!texture->image || width == 0 || height == 0) return;
+        if (addToSheet(texture, level, x, y, width, height, source)) return;
+        if (flags::get(flags::WHOLE_SHEETS) && ++piecesRecorded > PIECES_PER_SUBMIT) {
+            submitWhy = "flush:many-uploads";
+            flush();
+            piecesRecorded = 1;
+        }
         u64 bytes = u64(width) * height * 4;
         VkBuffer buffer;
         u64 offset;
         u8 *address = stage(bytes, buffer, offset);
         std::memcpy(address, source, bytes);
         copyStaged(texture, level, x, y, width, height, buffer, offset);
+    }
+
+    bool Renderer::addToSheet(Texture *texture, u32 level, i32 x, i32 y, u32 width, u32 height, const u8 *source) {
+        GpuImage *image = texture->image;
+        if (level >= image->levels) return false;
+        u32 levelWidth = std::max(image->width >> level, 1u), levelHeight = std::max(image->height >> level, 1u);
+        if (sheet.texture != texture || sheet.image != image) {
+            finishSheet(); // another picture is being filled now
+            if (!flags::get(flags::WHOLE_SHEETS) || texture->renderTarget || image->levels > 17 ||
+                u64(image->width) * image->height < SHEET_PIXELS || u64(width) * height * 4 > u64(levelWidth) * levelHeight ||
+                texture->layout != VK_IMAGE_LAYOUT_UNDEFINED || (recording && texture->usedSerial == serial)) return false;
+            u64 bytes = 0;
+            Sheet next;
+            for (u32 i = 0; i < image->levels; i++) {
+                next.offsets[i] = bytes;
+                next.top[i] = ~0u;
+                bytes += u64(std::max(image->width >> i, 1u)) * std::max(image->height >> i, 1u) * 4;
+            }
+            if (bytes > SHEET_BYTES) return false;
+            next.pixels.reset(static_cast<u8 *>(std::calloc(1, bytes)));
+            if (!next.pixels) return false;
+            next.texture = texture;
+            next.image = image;
+            sheet = std::move(next);
+            sheetOpen.store(true);
+        }
+        if (x < 0 || y < 0 || u32(x) >= levelWidth || u32(y) >= levelHeight) return true; // as in copyStaged
+        u64 rowBytes = u64(width) * 4;
+        u32 columns = std::min(width, levelWidth - u32(x)), rows = std::min(height, levelHeight - u32(y));
+        u8 *pixels = sheet.pixels.get() + sheet.offsets[level];
+        for (u32 row = 0; row < rows; row++) {
+            std::memcpy(pixels + (u64(u32(y) + row) * levelWidth + u32(x)) * 4, source + row * rowBytes, u64(columns) * 4);
+        }
+        sheet.top[level] = std::min(sheet.top[level], u32(y));
+        sheet.bottom[level] = std::max(sheet.bottom[level], u32(y) + rows);
+        sheet.pieces++;
+        return true;
+    }
+
+    void Renderer::finishSheet() {
+        if (!sheet.texture) return;
+        Sheet done = std::move(sheet);
+        sheet = {};
+        sheetOpen.store(false);
+        GpuImage *image = done.image;
+        if (done.texture->image != image) return;
+        u32 copies = 0;
+        for (u32 level = 0; level < image->levels; level++) {
+            u32 width = std::max(image->width >> level, 1u);
+            u64 rowBytes = u64(width) * 4;
+            u32 strip = static_cast<u32>(std::max<u64>(SHEET_STRIP / rowBytes, 1));
+            for (u32 y = done.top[level]; y < done.bottom[level]; y += strip) {
+                u32 rows = std::min(strip, done.bottom[level] - y);
+                VkBuffer buffer;
+                u64 offset;
+                u8 *address = stage(rowBytes * rows, buffer, offset);
+                std::memcpy(address, done.pixels.get() + done.offsets[level] + y * rowBytes, rowBytes * rows);
+                copyStaged(done.texture, level, 0, static_cast<i32>(y), width, rows, buffer, offset);
+                copies++;
+            }
+        }
+        crash::note("sent a sheet", image->width, image->height, done.pieces, copies);
+        static u32 printed = 0;
+        if (printed++ < 8) {
+            std::fprintf(stderr, "[luka-vulkan] sheet %ux%u: %u pieces sent in %u copies\n", image->width, image->height,
+                         done.pieces, copies);
+            std::fflush(stderr);
+        }
     }
 
     void Renderer::copyStaged(Texture *texture, u32 level, i32 x, i32 y, u32 width, u32 height, VkBuffer buffer,
@@ -1263,6 +1329,17 @@ namespace at {
         return {x, y, width, height, 0.0f, 1.0f};
     }
 
+    void Renderer::traceDraw(const std::string &name) {
+        if (!prof::enabled || !frame->zones || frame->zoneCount >= FrameResources::ZONE_CAPACITY) return;
+        ensureRecording();
+        flushBatch();
+        vkCmdWriteTimestamp(main, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, frame->zones, frame->zoneCount);
+        frame->zoneNames.resize(frame->zoneCount + 1);
+        frame->zoneNames[frame->zoneCount] = traceName;
+        frame->zoneKinds[frame->zoneCount++] = static_cast<u8>(zoneKind);
+        traceName = name;
+    }
+
     void Renderer::zone(int kind) {
         if (!prof::enabled || !recording || !frame->zones || kind == zoneKind) return;
         if (frame->zoneCount >= FrameResources::ZONE_CAPACITY) return;
@@ -1424,11 +1501,13 @@ namespace at {
             prof::Scope timed(prof::FENCE_WAIT);
             frame->await();
             // luka: slow frames keep the old two-in-flight pacing (see LOW_DELAY_NANOS). The slots after this one
-            // hold the frames three back, two back, ... one back; all but the newest are waited for.
-            if (frameNanos > LOW_DELAY_NANOS)
-                for (u32 ahead = 1; ahead + 1 < FRAMES; ahead++)
+            // hold the oldest to the newest frame; all but the newest one or two are waited for.
+            const u32 newest = frameNanos > LOW_DELAY_NANOS ? 1 : frameNanos > SHORT_NANOS ? 2 : FRAMES;
+            if (newest < FRAMES)
+                for (u32 ahead = 1; ahead + newest < FRAMES; ahead++)
                     waitFence(*contextValue->device, frames[(frameIndex + ahead) % FRAMES]->fence, "an earlier frame");
         }
+        if (growWanted && !externalPass) growTables();
         frame->reset();
         frame->split = false;
         frame->transferSubmitted = false;
@@ -1461,6 +1540,7 @@ namespace at {
         }
         recording = true;
         serial++;
+        piecesRecorded = 0;
         fixedSetsBound = true;
         boundPipeline = VK_NULL_HANDLE;
         recordIndex = -1;
@@ -1568,7 +1648,9 @@ namespace at {
         if (stream->remaining(16) < room || records->remaining(sizeof(DrawRecord)) < sizeof(DrawRecord) * 2 ||
             sections->remaining(sizeof(SectionDraw)) < sectionBytes ||
             environments->remaining(sizeof(EnvironmentBlock)) < sizeof(EnvironmentBlock) * (2 + programBlocks())) {
-            submitWhy = stream->remaining(16) < room ? "flush:rings-full(stream)" : records->remaining(sizeof(DrawRecord)) < sizeof(DrawRecord) * 2 ? "flush:rings-full(records)" : sections->remaining(sizeof(SectionDraw)) < sectionBytes ? "flush:rings-full(sections)" : "flush:rings-full(environments)"; flush();
+            submitWhy = stream->remaining(16) < room ? "flush:rings-full(stream)" : records->remaining(sizeof(DrawRecord)) < sizeof(DrawRecord) * 2 ? "flush:rings-full(records)" : sections->remaining(sizeof(SectionDraw)) < sectionBytes ? "flush:rings-full(sections)" : "flush:rings-full(environments)";
+            if (stream->remaining(16) >= room) growWanted = true;
+            flush();
         }
     }
 
@@ -2150,6 +2232,11 @@ namespace at {
         allocateInfo.descriptorSetCount = 1;
         allocateInfo.pSetLayouts = &context.pipelines->frameSetLayout;
         check(vkAllocateDescriptorSets(device, &allocateInfo, &frameSet), "vkAllocateDescriptorSets");
+        writeFrameSet();
+    }
+
+    void Renderer::writeFrameSet() {
+        VkDevice device = contextValue->device->handle;
         VkDescriptorBufferInfo environment{.buffer = environments->handle(), .offset = 0, .range = VK_WHOLE_SIZE};
         VkDescriptorBufferInfo draws{.buffer = records->handle(), .offset = 0, .range = VK_WHOLE_SIZE};
         VkDescriptorBufferInfo terrainSections{.buffer = sections->handle(), .offset = 0, .range = VK_WHOLE_SIZE};
@@ -2167,6 +2254,57 @@ namespace at {
         writes[2].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
         writes[2].pBufferInfo = &terrainSections;
         vkUpdateDescriptorSets(device, 3, writes, 0, nullptr);
+    }
+
+    /**
+     * The tables the shaders read for every draw. Many cards only have a 256 MB window of memory that both sides reach,
+     * shared by every program. The full tables often found no room there and ended up in the PC's memory, where each
+     * read of a vertex shader goes over the bus (40 players in view: 3,360 against 3,730 FPS). So they start small, on the
+     * card, which is enough for nearly every scene; one that outgrows them gets the full size (growTables).
+     */
+    void Renderer::createTables(bool full) {
+        struct Table {
+            std::unique_ptr<FrameStream> &stream;
+            u64 stride, count, small;
+            const char *name;
+        };
+        Table tables[3] = {
+            {environments, sizeof(EnvironmentBlock), ENVIRONMENTS_PER_FRAME, 1ull << 11, "environments"},
+            {records, sizeof(DrawRecord), RECORDS_PER_FRAME, 1ull << 14, "records"},
+            {sections, sizeof(SectionDraw), SECTIONS_PER_FRAME, 1ull << 17, "sections"},
+        };
+        const Device &device = *contextValue->device;
+        MemoryAllocator &allocator = *contextValue->allocator;
+        smallTables = false;
+        std::string places;
+        for (auto &[stream, stride, count, small, name]: tables) {
+            std::unique_ptr<FrameStream> made;
+            const char *place = full ? "card, full size" : "card";
+            try {
+                made = std::make_unique<FrameStream>(device, allocator, (full ? count : small) * stride, FRAMES,
+                                                     VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0, true);
+                if (!full) smallTables = true;
+            } catch (const std::exception &) {
+                // no room there: any memory
+            }
+            if (!made) {
+                made = std::make_unique<FrameStream>(device, allocator, count * stride, FRAMES, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+                place = "any";
+            }
+            stream = std::move(made);
+            places += std::string(places.empty() ? "" : ", ") + name + " " + place;
+        }
+        std::fprintf(stderr, "[luka-vulkan] draw tables: %s\n", places.c_str());
+        std::fflush(stderr);
+    }
+
+    // Between two recordings: the frame about to start has not written anything yet.
+    void Renderer::growTables() {
+        growWanted = false;
+        if (!smallTables) return;
+        vkDeviceWaitIdle(contextValue->device->handle);
+        createTables(true);
+        writeFrameSet();
     }
 
     static VkAccessFlags access(VkImageLayout layout) {

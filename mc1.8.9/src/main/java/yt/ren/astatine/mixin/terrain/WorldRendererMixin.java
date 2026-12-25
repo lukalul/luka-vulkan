@@ -339,6 +339,7 @@ public abstract class WorldRendererMixin {
 		long address = TerrainRenderer.visibleAddress();
 		net.minecraft.client.render.FrustumCuller frustum = culler != null && culler.getClass() == net.minecraft.client.render.FrustumCuller.class
 			? (net.minecraft.client.render.FrustumCuller) culler : null;
+		if (frustum != null) this.astatine$readPlanes(tickDelta);
 		// few sections with block entities: walk those, keep the visible ones (2026-12-03, see astatine$marks)
 		int sections = TerrainRenderer.blockEntitySectionCount();
 		if (this.astatine$beLists == null) {
@@ -358,11 +359,7 @@ public abstract class WorldRendererMixin {
 				if (!this.astatine$visible(this.astatine$beCoords[s * 3], this.astatine$beCoords[s * 3 + 1], this.astatine$beCoords[s * 3 + 2])) continue;
 				for (BlockEntity blockEntity : blockEntities) {
 					if (!astatine$hasRenderer(blockEntity)) continue;
-					if (frustum != null && !(blockEntity instanceof net.minecraft.block.entity.BeaconBlockEntity)) {
-						BlockPos pos = blockEntity.getPos();
-						double x = pos.getX(), y = pos.getY(), z = pos.getZ();
-						if (!frustum.isVisible(x - 1, y - 1, z - 1, x + 2, y + 2, z + 2)) continue;
-					}
+					if (frustum != null && !(blockEntity instanceof net.minecraft.block.entity.BeaconBlockEntity) && !this.astatine$inView(blockEntity.getPos())) continue;
 					BlockEntityRenderDispatcher.INSTANCE.render(blockEntity, tickDelta, -1);
 				}
 			}
@@ -377,11 +374,7 @@ public abstract class WorldRendererMixin {
 			}
 			for (BlockEntity blockEntity : blockEntities) {
 				if (!astatine$hasRenderer(blockEntity)) continue;
-				if (frustum != null && !(blockEntity instanceof net.minecraft.block.entity.BeaconBlockEntity)) {
-					BlockPos pos = blockEntity.getPos();
-					double x = pos.getX(), y = pos.getY(), z = pos.getZ();
-					if (!frustum.isVisible(x - 1, y - 1, z - 1, x + 2, y + 2, z + 2)) continue;
-				}
+				if (frustum != null && !(blockEntity instanceof net.minecraft.block.entity.BeaconBlockEntity) && !this.astatine$inView(blockEntity.getPos())) continue;
 				BlockEntityRenderDispatcher.INSTANCE.render(blockEntity, tickDelta, -1);
 			}
 		}
@@ -397,6 +390,39 @@ public abstract class WorldRendererMixin {
 	 * larger on every side for moving pistons and banners; beacons always draw (their beam). Only the plain view frustum
 	 * is used, a shader pack's shadow pass culls on its own.
 	 */
+	// The game asks each view plane about all eight corners of the box. The box is always three blocks wide, so its middle
+	// and one number per plane (how far its farthest corner reaches towards that plane) say the same.
+	@Unique private static final float[] astatine$planes = new float[24];
+
+	@Unique
+	private void astatine$readPlanes(float tickDelta) {
+		Entity cam = this.minecraft.getCamera();
+		double cx = cam.lastX + (cam.x - cam.lastX) * tickDelta, cy = cam.lastY + (cam.y - cam.lastY) * tickDelta, cz = cam.lastZ + (cam.z - cam.lastZ) * tickDelta;
+		this.astatine$eyeX = cx - 0.5;
+		this.astatine$eyeY = cy - 0.5;
+		this.astatine$eyeZ = cz - 0.5;
+		float[][] planes = yt.ren.astatine.mixin.client.FrustumAccessor.astatine$current().frustum;
+		for (int i = 0; i < 6; i++) {
+			float[] p = planes[i];
+			astatine$planes[i * 4] = p[0];
+			astatine$planes[i * 4 + 1] = p[1];
+			astatine$planes[i * 4 + 2] = p[2];
+			astatine$planes[i * 4 + 3] = p[3] + 1.5F * (Math.abs(p[0]) + Math.abs(p[1]) + Math.abs(p[2]));
+		}
+	}
+
+	@Unique private double astatine$eyeX, astatine$eyeY, astatine$eyeZ;
+
+	@Unique
+	private boolean astatine$inView(BlockPos pos) {
+		float x = (float) (pos.getX() - this.astatine$eyeX), y = (float) (pos.getY() - this.astatine$eyeY), z = (float) (pos.getZ() - this.astatine$eyeZ);
+		float[] p = astatine$planes;
+		for (int i = 0; i < 24; i += 4) {
+			if (p[i] * x + p[i + 1] * y + p[i + 2] * z + p[i + 3] <= 0.0F) return false;
+		}
+		return true;
+	}
+
 	@Unique private static final java.util.Map<Class<?>, Boolean> astatine$renders = new java.util.IdentityHashMap<>();
 
 	@Unique

@@ -53,8 +53,14 @@ object BakedBlockEntities {
     private const val TRAPPED = 1
     private const val ENDER = 2
     private const val SIGN = 3
-    private val TEXTURES = arrayOf("entity/chest/normal", "entity/chest/trapped", "entity/chest/ender", "entity/sign")
-    private val DOUBLE_TEXTURES = arrayOf("entity/chest/normal_double", "entity/chest/trapped_double")
+    /** From 24 to 26 December the game draws normal and trapped chests as presents. */
+    private val christmas: Boolean = System.getProperty("luka.christmas")?.toBoolean() ?: Calendar.getInstance().let {
+        it.get(Calendar.MONTH) + 1 == 12 && it.get(Calendar.DATE) in 24..26
+    }
+    private val TEXTURES = if (christmas) arrayOf("entity/chest/christmas", "entity/chest/christmas", "entity/chest/ender", "entity/sign")
+        else arrayOf("entity/chest/normal", "entity/chest/trapped", "entity/chest/ender", "entity/sign")
+    private val DOUBLE_TEXTURES = if (christmas) arrayOf("entity/chest/christmas_double", "entity/chest/christmas_double")
+        else arrayOf("entity/chest/normal_double", "entity/chest/trapped_double")
     /** Skull types 0..4 as the game numbers them: skeleton, wither skeleton, zombie, player (no owner: Steve), creeper. */
     private const val BANNER_TEXTURE = "entity/banner_base"
     private val SKULL_TEXTURES = arrayOf("entity/skeleton/skeleton", "entity/skeleton/wither_skeleton", "entity/zombie/zombie", "entity/steve", "entity/creeper/creeper")
@@ -64,10 +70,6 @@ object BakedBlockEntities {
     private const val DRAW_NOTHING = -2
 
     val enabled: Boolean = !"off".equals(System.getenv("ASTATINE_BAKE_BLOCK_ENTITIES"), ignoreCase = true)
-
-    private val christmas: Boolean = Calendar.getInstance().let {
-        it.get(Calendar.MONTH) + 1 == 12 && it.get(Calendar.DATE) in 24..26
-    }
 
     /** single[type][facing-2], paired[type][facing-2][0 east, 1 south], signs[0..15 standing, 16..19 wall facing 2..5] */
     private var single = Array(3) { IntArray(4) { NOT_BAKED } }
@@ -79,7 +81,7 @@ object BakedBlockEntities {
     private var banners = IntArray(20) { NOT_BAKED }
 
     @JvmStatic
-    fun active(): Boolean = enabled && yt.ren.astatine.compat.RigFlags.BAKE_BLOCK_ENTITIES && !Shaderpacks.isActive() && !christmas
+    fun active(): Boolean = enabled && yt.ren.astatine.compat.RigFlags.BAKE_BLOCK_ENTITIES && !Shaderpacks.isActive()
 
     /** Puts the entity textures in the block atlas, padded square so the stitcher accepts the wide double chest and sign images. */
     @JvmStatic

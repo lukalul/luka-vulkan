@@ -46,7 +46,7 @@ object Ctm {
 
     private const val STATES = 65536
     private const val SKIP = -1
-    private const val MAX_TILES = 65535
+    private const val MAX_TILES = 32767 // the upper half of a face's number means a border, see BlockBorders
 
     private val ROOTS = arrayOf("mcpatcher/ctm/", "optifine/ctm/")
 

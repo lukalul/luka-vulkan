@@ -202,6 +202,11 @@ namespace at {
             queueIdle.wait(guard, [this] { return (queue.empty() && !executing) || !threadError.empty(); });
         }
         rethrow();
+        // whoever waits may use pictures directly: none may still be in the making
+        if (sheetOpen.load()) {
+            append(op::FINISH_SHEET, 0);
+            waitIdle();
+        }
     }
 
     /*
@@ -322,6 +327,15 @@ namespace at {
         }
     }
 
+    /** The first corner of a small draw, to tell which one it is. */
+    static std::string traceCorner(const u8 *source) {
+        float at[3];
+        std::memcpy(at, source, sizeof(at));
+        char text[64];
+        std::snprintf(text, sizeof(text), " at %.0f %.0f %.0f", at[0], at[1], at[2]);
+        return text;
+    }
+
     void Renderer::executeNative(u32 code, const u8 *data, u32 bytes) {
         int bucket = prof::NATIVE + static_cast<int>(code) - static_cast<int>(op::FIRST_NATIVE);
         prof::Scope timed(bucket >= prof::NATIVE && bucket < prof::ZONE ? bucket : prof::NATIVE);
@@ -342,7 +356,24 @@ namespace at {
                 default: break;
             }
         }
+        if (flags::get(flags::TRACE_DRAWS) > 0) {
+            Texture *bound = state.boundTexture(0);
+            std::string at = " tex " + (bound ? std::to_string(bound->width()) + "x" + std::to_string(bound->height()) : std::string("-")) +
+                             (state.blending() ? " blend" : "") + (state.depthTesting() ? "" : " nodepth");
+            if (code == op::DRAW) {
+                auto command = load<op::Draw>(data);
+                traceDraw("draw mode " + std::to_string(command.mode) + " verts " + std::to_string(command.count) + at +
+                          (command.count <= 8 ? traceCorner(data + sizeof(op::Draw)) : ""));
+            } else if (code == op::DRAW_MESH) traceDraw("mesh" + at);
+            else if (code == op::TERRAIN_DRAW) traceDraw("terrain layer " + std::to_string(load<op::Flag>(data).value & 3));
+            else if (code == op::PRESENT) {
+                traceDraw("present");
+                flags::values[flags::TRACE_DRAWS].fetch_sub(1);
+            } else traceDraw("other " + std::to_string(code));
+        }
+        if (sheet.texture && code != op::TEXTURE_UPLOAD) finishSheet();
         switch (code) {
+            case op::FINISH_SHEET: break;
             case op::DRAW: {
                 auto command = load<op::Draw>(data);
                 draw(command.layout, command.mode, data + sizeof(op::Draw), command.count);
@@ -696,7 +727,8 @@ namespace at {
                     slots = 2;
                     break;
                 }
-                case op::CLEAR: clear(i(0));
+                case op::CLEAR: if (flags::get(flags::TRACE_DRAWS) > 0) traceDraw("clear " + std::to_string(i(0)));
+                    clear(i(0));
                     slots = 1;
                     break;
                 case op::BIND_FRAMEBUFFER: {

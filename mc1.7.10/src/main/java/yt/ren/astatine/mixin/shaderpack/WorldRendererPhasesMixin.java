@@ -13,6 +13,8 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import yt.ren.astatine.Native;
+import yt.ren.astatine.render.EntityGroups;
 import yt.ren.astatine.shaderpack.Shaderpacks;
 
 /**
@@ -29,10 +31,14 @@ public abstract class WorldRendererPhasesMixin {
 			return;
 		}
 		Shaderpacks.phase(WorldRenderingPhase.ENTITIES);
+		if (EntityGroups.on) {
+			Native.beginCapture();
+		}
 	}
 
 	@Inject(method = "renderEntities", at = @At("RETURN"))
 	private void astatine$endEntities(LivingEntity camera, Culler culler, float tickDelta, CallbackInfo callback) {
+		Native.endCapture();
 		Shaderpacks.phase(WorldRenderingPhase.NONE);
 	}
 

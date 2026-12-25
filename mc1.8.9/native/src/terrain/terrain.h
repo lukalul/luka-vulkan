@@ -182,6 +182,7 @@ namespace at {
             u32 upload(u64 budget, u64 budgetNanos);
 
             u32 draw(u32 layerIndex);
+            u32 drawLayer(u32 layerIndex);
 
             void reserveDraw(u32 layerIndex);
 

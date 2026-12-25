@@ -213,7 +213,7 @@ object SectionCapture {
     /** Pass 0 blocks are opaque cubes or alpha tested; 1.7.10 has no per-block layer beyond the two render passes. */
     private fun target(block: Block, pass: Int): Int = when {
         pass == 1 -> TerrainRenderer.LAYER_TRANSLUCENT
-        block.isOpaque && block.renderType == 0 && block !== Blocks.GRASS -> TerrainRenderer.LAYER_SOLID
+        block.isOpaque && block.renderType == 0 && (block !== Blocks.GRASS || TerrainRenderer.solidGrass()) -> TerrainRenderer.LAYER_SOLID
         else -> TerrainRenderer.LAYER_CUTOUT
     }
 

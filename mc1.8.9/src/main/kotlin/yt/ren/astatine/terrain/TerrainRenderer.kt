@@ -169,7 +169,7 @@ object TerrainRenderer {
         failed.clear()
     }
 
-    // luka (2026-12-01): greedy meshing of the solid layer while fullbright is on (light is the same everywhere then).
+    // luka: greedy meshing, equal solid faces side by side drawn as one (mesher.cpp, layer MERGED). -Dluka.greedyMeshing=false.
     // Checked a few times a second; a change rebuilds all terrain so no section keeps the other kind of mesh.
     private var greedyCheckedAt = 0L
     private var greedyOn = false
@@ -178,14 +178,11 @@ object TerrainRenderer {
         val now = System.nanoTime()
         if (now - greedyCheckedAt < 250_000_000L) return false
         greedyCheckedAt = now
-        // luka (2026-12-02): off unless -Dluka.greedyMeshing=true. It never gained FPS (the game is not vertex-bound), and
-        // merged faces cost GPU time: the 1.7.10 rig's solid terrain took 40.5 us per frame with it, 34.5 without (live 34.5)
-        val wanted = System.getProperty("luka.fullbright") == "true" && System.getProperty("luka.greedyMeshing") == "true" &&
-            !Shaderpacks.isActive() && Native.terrainGreedyPossible()
+        val wanted = System.getProperty("luka.greedyMeshing") != "false" && Native.terrainGreedyPossible()
         if (wanted == greedyOn) return false
         greedyOn = wanted
         Native.terrainGreedy(wanted)
-        logger.info("Greedy meshing {}", if (wanted) "on (fullbright)" else "off")
+        logger.info("Greedy meshing {}", if (wanted) "on" else "off")
         return true
     }
 

@@ -20,12 +20,16 @@ namespace at::flags {
         FAIL_PICTURES,    // rig test: the next N pictures of 512x512 or more made for mods fail as if the PC were out of memory
         LEAF_CULL,        // ASTATINE_LEAF_CULL: 1 = leaf faces get the normal face test (default), 0 = all drawn as before
         FAR_GRASS,        // ASTATINE_FAR_GRASS: 1 = past LEAF_LOD, greedy-meshed blocks with random variants use the first (default)
-        LEAF_LOD,         // ASTATINE_LEAF_LOD: sections from the camera where leaves stop drawing faces between leaves (default 8, 0 off)
+        LEAF_LOD,         // ASTATINE_LEAF_LOD: sections from the camera where leaves stop drawing faces between leaves (default 5, 0 off)
         FAIL_TERRAIN,     // rig test: the next N new terrain buffers fail as if the graphics card were out of memory
         FAIL_SCALE,       // rig test: the next N render scale pictures fail the same way
         CIRCLE,           // ASTATINE_CIRCLE: 1 = no terrain past the render distance in any direction (default), 0 = the whole square
         PRESENT_GAP_US,   // ASTATINE_PRESENT_GAP_US: fast frames are shown at most once per this many us (default 1000, 0 off)
         GROUP_LIGHT,      // ASTATINE_GROUP_LIGHT: 1 = neighbouring draws that only add light (glint) are sorted by state (default), 0 = drawn as they came
+        SOLID_FACES,      // ASTATINE_SOLID_FACES: 1 = faces without holes of see-through blocks join the solid layer (default); meshes built later
+        MERGE_NEAR,       // ASTATINE_MERGE_NEAR: 1 = equal solid faces are joined at any distance, 0 = only past LEAF_LOD (default); meshes built later
+        TRACE_DRAWS,      // diagnostic (needs ASTATINE_PROFILE): N = print the card time of every single draw of N frames
+        WHOLE_SHEETS,     // ASTATINE_WHOLE_SHEETS: 1 = a big picture filled in small pieces is put together first and sent whole (default)
         COUNT
     };
 

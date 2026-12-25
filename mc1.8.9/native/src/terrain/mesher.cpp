@@ -75,6 +75,7 @@ namespace at::terrain {
             float position[4][3];
             float uv[4][2];
             u32 color;
+            u32 light;
             u8 bucket;
             u8 axis;   // the axis the face is flat on
             u8 plane;  // its coordinate on that axis
@@ -96,7 +97,17 @@ namespace at::terrain {
         };
 
         class Builder {
+            // first, because the switches further down are worked out from them
+            const Tables &tables;
+            const Snapshot &snapshot;
+            Scratch &scratch;
+            const int baseY;
+            const bool sky;
+            const bool extended = tables.vertexUnits == EXTENDED_UNITS;
+
         public:
+            const bool greedy = greedyMeshing.load(std::memory_order_relaxed) && !extended;
+
             Builder(const Tables &tables, const Snapshot &snapshot, Scratch &scratch)
                 : tables(tables), snapshot(snapshot), scratch(scratch), baseY(snapshot.sectionY * 16),
                   sky(snapshot.flags & Snapshot::SKY) {
@@ -196,17 +207,15 @@ namespace at::terrain {
 
             void emit(u32 layer, const float position[4][3], const u32 color[4], const float uv[4][2],
                       const u32 light[4], u8 bucket) {
-                u32 noLight[4] = {0, 0, 0, 0};
-                if (greedy && layer == 0) {
-                    // luka: in greedy mode the solid layer's light bits carry the repeat counts of merged faces (light
-                    // is the same everywhere under fullbright), so every other solid face says "not merged" with 0
+                if (merging && layer == 0) {
                     GreedyFace face{};
-                    if (greedyCandidate(position, color, uv, bucket, face)) {
+                    if (light[0] == light[1] && light[0] == light[2] && light[0] == light[3] &&
+                        greedyCandidate(position, color, uv, bucket, face)) {
+                        face.light = light[0];
                         scratch.greedy.push_back(face);
                         empty = false;
                         return;
                     }
-                    light = noLight;
                 }
                 std::vector<Vertex> &out = scratch.buckets[layer][layer == TRANSLUCENT ? UNASSIGNED : bucket];
                 if (dump) {
@@ -294,7 +303,7 @@ namespace at::terrain {
 
             // ---- luka: greedy meshing ----
 
-            /** A face is merged only when it is a whole block face showing a whole sprite with one colour. */
+            /** A face is merged only when it is a whole block face showing a whole sprite with one colour and one light. */
             static bool greedyCandidate(const float position[4][3], const u32 color[4], const float uv[4][2], u8 bucket,
                                         GreedyFace &face) {
                 if (bucket >= 6) return false;
@@ -369,11 +378,11 @@ namespace at::terrain {
             }
 
             static bool sameLook(const GreedyFace &x, const GreedyFace &y) {
-                return x.color == y.color && x.corners == y.corners && x.uAlongA == y.uAlongA &&
+                return x.color == y.color && x.light == y.light && x.corners == y.corners && x.uAlongA == y.uAlongA &&
                        std::memcmp(x.uv, y.uv, sizeof(x.uv)) == 0;
             }
 
-            /** Joins neighbouring faces of the same look on the same plane into rectangles of up to 15 x 15. */
+            /** Joins neighbouring faces of the same look on the same plane into rectangles. */
             void flushGreedy() {
                 std::vector<GreedyFace> &faces = scratch.greedy;
                 if (faces.empty()) return;
@@ -413,9 +422,9 @@ namespace at::terrain {
                                 return grid[i][j] >= 0 && !used[i][j] && sameLook(faces[static_cast<std::size_t>(grid[i][j])], face);
                             };
                             int width = 1;
-                            while (a + width < 16 && width < 15 && fits(a + width, b)) width++;
+                            while (a + width < 16 && fits(a + width, b)) width++;
                             int height = 1;
-                            while (b + height < 16 && height < 15) {
+                            while (b + height < 16) {
                                 bool row = true;
                                 for (int k = 0; k < width && row; k++) row = fits(a + k, b + height);
                                 if (!row) break;
@@ -431,17 +440,21 @@ namespace at::terrain {
                 }
             }
 
-            /** A merged face: corners moved out to the rectangle, repeat counts and sprite size in the light bits. */
+            /**
+             * A merged face: corners moved out to the rectangle. They sit on whole blocks, so the ten fraction bits of a
+             * position are free: x holds the repeats along u and the sprite's size, y the repeats along v, z which way is
+             * out of the rectangle on each axis (two bits: 1 up, 2 down), so the shader can close the hairline gaps where a
+             * long edge meets several short ones. A face that found no neighbour goes to the solid layer as it is.
+             */
             void emitMerged(const GreedyFace &face, int width, int height) {
-                std::vector<Vertex> &out = scratch.buckets[0][face.bucket];
+                bool merged = width > 1 || height > 1;
+                std::vector<Vertex> &out = scratch.buckets[merged ? MERGED : 0][face.bucket];
                 int ax = (face.axis + 1) % 3, bx = (face.axis + 2) % 3;
                 float centerU = (face.uv[0][0] + face.uv[1][0] + face.uv[2][0] + face.uv[3][0]) * 0.25f;
                 float centerV = (face.uv[0][1] + face.uv[1][1] + face.uv[2][1] + face.uv[3][1]) * 0.25f;
-                bool merged = width > 1 || height > 1;
                 u32 repeatU = static_cast<u32>(face.uAlongA ? width : height);
                 u32 repeatV = static_cast<u32>(face.uAlongA ? height : width);
-                u32 fieldA = merged ? (repeatU | (face.exponent & 3u) << 4) : 0u;
-                u32 fieldB = merged ? (repeatV | ((face.exponent >> 2) & 3u) << 4) : 0u;
+                u32 extra = merged ? repeatU | static_cast<u32>(face.exponent) << 5 | repeatV << 15 : 0u;
                 DumpQuad *dumped = nullptr;
                 if (dump) {
                     dumped = &dump->emplace_back();
@@ -456,9 +469,14 @@ namespace at::terrain {
                     position[ax] = static_cast<float>(face.a + ((face.corners >> i) & 1 ? width : 0));
                     position[bx] = static_cast<float>(face.b + ((face.corners >> (4 + i)) & 1 ? height : 0));
                     if (dumped) std::memcpy(dumped->position[i], position, sizeof(position));
-                    // quantizeLight((4 n + 2) >> 2) gives back n exactly
-                    out.push_back(packVertex(position[0], position[1], position[2], face.uv[i][0], face.uv[i][1], centerU,
-                                             centerV, face.color, fieldA * 4u, fieldB * 4u));
+                    Vertex vertex = packVertex(position[0], position[1], position[2], face.uv[i][0], face.uv[i][1], centerU,
+                                               centerV, face.color, face.light & 0xFFFF, (face.light >> 16) & 0xFFFF);
+                    vertex.a |= extra;
+                    if (merged) {
+                        vertex.b |= ((face.corners >> i) & 1 ? 1u : 2u) << (2 * ax);
+                        vertex.b |= ((face.corners >> (4 + i)) & 1 ? 1u : 2u) << (2 * bx);
+                    }
+                    out.push_back(vertex);
                 }
             }
 
@@ -682,7 +700,9 @@ namespace at::terrain {
              * Flag LEAF_CULL (default on).
              */
             const bool leafCull = flags::get(flags::LEAF_CULL) != 0;
+            const bool solidFaces = flags::get(flags::SOLID_FACES) != 0 && !extended;
             const bool farGrassOn = flags::get(flags::FAR_GRASS) != 0;
+            bool merging = false; // solid faces of this section are joined with their neighbours
             bool farGrass = false; // set with farLeaves: this section is past the far line and FAR_GRASS is on
 
             [[nodiscard]] static bool onBoundary(const Quad &quad) {
@@ -690,6 +710,102 @@ namespace at::terrain {
                 static constexpr int AXIS[6] = {1, 1, 2, 2, 0, 0}; // down, up, north, south, west, east
                 int axis = AXIS[quad.face];
                 return (quad.face & 1) ? quad.min[axis] >= 0.999f : quad.max[axis] <= 0.001f;
+            }
+
+            // Bits of a border pattern: the side or corner joins a block of the same kind.
+            static constexpr u32 JOIN_UP = 1, JOIN_DOWN = 2, JOIN_LEFT = 4, JOIN_RIGHT = 8;
+            static constexpr u32 JOIN_UP_LEFT = 16, JOIN_UP_RIGHT = 32, JOIN_DOWN_LEFT = 64, JOIN_DOWN_RIGHT = 128;
+
+            /** Whether the piece in column i, row j (0 left or bottom, 1 middle, 2 right or top) belongs to the border. */
+            static bool borderPiece(u32 pattern, int i, int j) {
+                if ((i == 0 && !(pattern & JOIN_LEFT)) || (i == 2 && !(pattern & JOIN_RIGHT))) return true;
+                if ((j == 0 && !(pattern & JOIN_DOWN)) || (j == 2 && !(pattern & JOIN_UP))) return true;
+                if (i == 1 || j == 1) return false;
+                return !(pattern & (i == 0 ? (j == 0 ? JOIN_DOWN_LEFT : JOIN_UP_LEFT) : (j == 0 ? JOIN_DOWN_RIGHT : JOIN_UP_RIGHT)));
+            }
+
+            static u32 mixBytes(const u32 value[4], const float share[4]) {
+                u32 out = 0;
+                for (int shift = 0; shift < 32; shift += 8) {
+                    float sum = 0.5f;
+                    for (int c = 0; c < 4; c++) sum += static_cast<float>((value[c] >> shift) & 0xFF) * share[c];
+                    out |= std::min(static_cast<u32>(sum), 255u) << shift;
+                }
+                return out;
+            }
+
+            static u32 mixHalves(const u32 value[4], const float share[4]) {
+                float low = 0.5f, high = 0.5f;
+                for (int c = 0; c < 4; c++) {
+                    low += static_cast<float>(value[c] & 0xFFFF) * share[c];
+                    high += static_cast<float>(value[c] >> 16) * share[c];
+                }
+                return static_cast<u32>(low) | static_cast<u32>(high) << 16;
+            }
+
+            /**
+             * A whole block face as up to nine pieces, the outer ones from the border picture. False when the face is not a
+             * whole one or shows another picture than expected.
+             */
+            bool emitBorder(u32 tile, const Quad &quad, int x, int y, int z, u32 layer, const float position[4][3],
+                            const u32 color[4], const u32 light[4]) {
+                u32 first = tables.borderStart + ((tile >> 8) & 0x7F) * 2, pattern = tile & 0xFF;
+                if (first + 1 >= tables.ctmSprites.size()) return false;
+                static constexpr int RIGHT_AXIS[6] = {0, 0, 0, 0, 2, 2}, UP_AXIS[6] = {2, 2, 1, 1, 1, 1};
+                static constexpr bool RIGHT_BACK[6] = {false, false, true, false, false, true};
+                static constexpr bool UP_BACK[6] = {false, true, false, false, false, false};
+                int face = quad.face, axisR = RIGHT_AXIS[face], axisU = UP_AXIS[face];
+                const int block[3] = {x, y, z};
+                bool isRight[4], isUp[4];
+                float centerU = 0.0f, centerV = 0.0f;
+                for (int c = 0; c < 4; c++) {
+                    float r = quad.position[c][axisR], u = quad.position[c][axisU];
+                    if ((std::fabs(r) > 0.001f && std::fabs(r - 1.0f) > 0.001f) ||
+                        (std::fabs(u) > 0.001f && std::fabs(u - 1.0f) > 0.001f)) return false;
+                    isRight[c] = (r > 0.5f) != RIGHT_BACK[face];
+                    isUp[c] = (u > 0.5f) != UP_BACK[face];
+                    centerU += quad.uv[c][0] * 0.25f;
+                    centerV += quad.uv[c][1] * 0.25f;
+                }
+                const Sprite &base = tables.ctmBases[first];
+                if (!(base.maxU > base.minU) || centerU < base.minU || centerU > base.maxU || centerV < base.minV ||
+                    centerV > base.maxV) return false;
+                bool wanted[4] = {}; // left, right, bottom, top
+                for (int k = 0; k < 3; k++) {
+                    wanted[0] |= borderPiece(pattern, 0, k);
+                    wanted[1] |= borderPiece(pattern, 2, k);
+                    wanted[2] |= borderPiece(pattern, k, 0);
+                    wanted[3] |= borderPiece(pattern, k, 2);
+                }
+                float thick = tables.borderThickness;
+                float columns[4] = {0.0f, wanted[0] ? thick : 0.0f, wanted[1] ? 1.0f - thick : 1.0f, 1.0f};
+                float rows[4] = {0.0f, wanted[2] ? thick : 0.0f, wanted[3] ? 1.0f - thick : 1.0f, 1.0f};
+                for (int j = 0; j < 3; j++) {
+                    for (int i = 0; i < 3; i++) {
+                        if (columns[i + 1] <= columns[i] || rows[j + 1] <= rows[j]) continue;
+                        const Sprite &sprite = tables.ctmSprites[first + (borderPiece(pattern, i, j) ? 1 : 0)];
+                        float corner[4][3], uv[4][2];
+                        u32 tint[4], glow[4];
+                        for (int k = 0; k < 4; k++) {
+                            float r = isRight[k] ? columns[i + 1] : columns[i], u = isUp[k] ? rows[j + 1] : rows[j];
+                            float share[4], atU = 0.0f, atV = 0.0f;
+                            for (int c = 0; c < 4; c++) {
+                                share[c] = (isRight[c] ? r : 1.0f - r) * (isUp[c] ? u : 1.0f - u);
+                                atU += quad.uv[c][0] * share[c];
+                                atV += quad.uv[c][1] * share[c];
+                            }
+                            std::memcpy(corner[k], position[k], sizeof(corner[k]));
+                            corner[k][axisR] = static_cast<float>(block[axisR]) + (RIGHT_BACK[face] ? 1.0f - r : r);
+                            corner[k][axisU] = static_cast<float>(block[axisU]) + (UP_BACK[face] ? 1.0f - u : u);
+                            uv[k][0] = sprite.minU + (atU - base.minU) / (base.maxU - base.minU) * (sprite.maxU - sprite.minU);
+                            uv[k][1] = sprite.minV + (atV - base.minV) / (base.maxV - base.minV) * (sprite.maxV - sprite.minV);
+                            tint[k] = mixBytes(color, share);
+                            glow[k] = mixHalves(light, share);
+                        }
+                        emit(layer, corner, tint, uv, glow, quad.bucket);
+                    }
+                }
+                return true;
             }
 
             void renderModel(int x, int y, int z, int index, const BlockInfo &block) {
@@ -702,7 +818,7 @@ namespace at::terrain {
                     // luka (2026-12-10): far away and greedy-meshed, blocks with random variants (grass tops turned at random)
                     // take their first variant, so neighbours can merge; a grass top is a few pixels wide there. Flag FAR_GRASS.
                     bool fixedVariant = greedy && farGrass && model->totalWeight > 0 && tables.alternatives;
-                    if (greedy && model->totalWeight > 0 && tables.alternatives) leafPairs = true; // looks depend on distance
+                    if (greedy && farGrassOn && model->totalWeight > 0 && tables.alternatives) leafPairs = true; // looks depend on distance
                     if (tables.alternatives && model->totalWeight > 0 && !fixedVariant) {
                         i32 seed = static_cast<i32>(positionHash(worldX, worldY, worldZ)) >> 16;
                         i32 remaining = std::abs(seed) % model->totalWeight;
@@ -797,6 +913,10 @@ namespace at::terrain {
                             }
                         }
                         u32 tile = connected && quad.face < 6 ? snapshot.ctm[index][quad.face] : 0;
+                        if (tile & 0x8000u) {
+                            if (emitBorder(tile, quad, x, y, z, layer, position, color, light)) continue;
+                            tile = 0;
+                        }
                         bool replace = tile != 0 && tile <= tables.ctmSprites.size();
                         float minU = 0.0f, maxU = 0.0f, minV = 0.0f, maxV = 0.0f;
                         if (replace) {
@@ -834,7 +954,9 @@ namespace at::terrain {
                             emit(layer, position, color, uv, light, quad.bucket);
                             continue;
                         }
-                        emit(layer, position, color, quad.uv, light, quad.bucket);
+                        // luka: a face without holes needs no alpha test, so it goes to the solid layer, whose pixels the
+                        // card can skip before shading (grass blocks). Not with a pack: its solid program may differ.
+                        emit(solidFaces && quad.full && layer == 1 ? 0 : layer, position, color, quad.uv, light, quad.bucket);
                     }
                 }
             }
@@ -1068,7 +1190,7 @@ namespace at::terrain {
                     }
                 }
                 renderExtras();
-                if (greedy) flushGreedy();
+                if (merging) flushGreedy();
                 result.visibility = resolveVisibility(result.opaque, opaqueCount);
             }
 
@@ -1103,17 +1225,10 @@ namespace at::terrain {
             }
 
         private:
-            const Tables &tables;
-            const Snapshot &snapshot;
-            Scratch &scratch;
-            const int baseY;
-            const bool sky;
             u32 currentState = 0;
             bool currentFluid = false;
             u8 currentLight = 0;
             float blockCenter[3] = {};
-            const bool extended = tables.vertexUnits == EXTENDED_UNITS;
-            const bool greedy = greedyMeshing.load(std::memory_order_relaxed) && !extended;
         };
     } // namespace
 
@@ -1181,8 +1296,10 @@ namespace at::terrain {
         }
         builder.farLeaves = farLeaves;
         builder.farGrass = farLeaves && builder.farGrassOn;
+        builder.merging = builder.greedy && (farLeaves || flags::get(flags::MERGE_NEAR) != 0);
         builder.build(*result);
         result->empty = builder.empty;
+        if (builder.greedy && !builder.empty && flags::get(flags::MERGE_NEAR) == 0) builder.leafPairs = true; // looks depend on distance
         result->leafPairs = builder.leafPairs;
         result->hasLeaves = builder.hasLeaves;
         result->farLeaves = farLeaves && builder.leafPairs; // "far": leaf faces and grass variants (FAR_GRASS)

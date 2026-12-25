@@ -257,6 +257,7 @@ namespace at {
         [[nodiscard]] bool textureEnabled(int unit) const { return textureEnabledValue[unit]; }
         [[nodiscard]] bool cullsBack() const { return cull && cullFaceValue == gl::BACK; }
         [[nodiscard]] bool blending() const { return blend; }
+        [[nodiscard]] bool depthTesting() const { return depthTest; }
 
         void blendFactors(i32 (&out)[4]) const {
             out[0] = blendSourceColor;

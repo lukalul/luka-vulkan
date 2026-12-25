@@ -25,7 +25,8 @@ static Terrain &exclusiveTerrain() {
 AT_EXPORT(void, terrainTables)(JNIEnv *env, jclass, jlong blocks, jlong models, jint modelWords, jlong sprites,
                                jboolean ambientOcclusion,
                                jboolean alternatives, jboolean sky, jlong packIds, jfloat ambientOcclusionLevel,
-                               jboolean directionalShading, jboolean separateAo, jlong ctmSprites, jint ctmCount) {
+                               jboolean directionalShading, jboolean separateAo, jlong ctmSprites, jint ctmCount,
+                               jint borderStart, jfloat borderThickness) {
     jvm::handled(env, [&] {
         auto tables = std::make_shared<Tables>();
         const auto *source = pointer<const BlockInfo>(blocks);
@@ -47,6 +48,8 @@ AT_EXPORT(void, terrainTables)(JNIEnv *env, jclass, jlong blocks, jlong models, 
                 tables->ctmBases[i] = {.minU = rect[4], .maxU = rect[5], .minV = rect[6], .maxV = rect[7]};
             }
         }
+        tables->borderStart = static_cast<u32>(borderStart);
+        tables->borderThickness = borderThickness;
         tables->ambientOcclusion = ambientOcclusion;
         tables->alternatives = alternatives;
         tables->sky = sky;

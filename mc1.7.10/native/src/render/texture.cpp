@@ -42,6 +42,7 @@ namespace at {
     void Texture::detach() {
         if (!image) return;
         Renderer &renderer = Renderer::get();
+        renderer.dropSheet(this);
         GpuImage *owned = renderTarget ? nullptr : image;
         GpuImage *source = image;
         VkImageView oldViews[17];

@@ -70,7 +70,9 @@ namespace at::terrain {
                         std::memcpy(&quad.uv[vertex][0], &raw[4], 4);
                         std::memcpy(&quad.uv[vertex][1], &raw[5], 4);
                     }
-                    quad.face = static_cast<u8>(next());
+                    i32 face = next();
+                    quad.face = static_cast<u8>(face & 255);
+                    quad.full = static_cast<u8>(face >> 8 & 1);
                     quad.tint = static_cast<i8>(next());
                     for (int axis = 0; axis < 3; axis++) {
                         float low = 32.0f, high = -32.0f;

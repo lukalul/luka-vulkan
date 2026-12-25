@@ -61,7 +61,7 @@ namespace at {
     class FrameStream {
     public:
         FrameStream(const Device &device, MemoryAllocator &allocator, u64 frameSize, u32 frames,
-                    VkBufferUsageFlags usage, u64 slack = 0);
+                    VkBufferUsageFlags usage, u64 slack = 0, bool onCard = false);
 
         void begin(u32 frame) {
             cursor = frame * frameSize;

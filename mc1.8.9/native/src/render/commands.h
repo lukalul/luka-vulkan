@@ -88,6 +88,7 @@ namespace at::op {
         FRAMEBUFFER_COPY = 134, // luka: glBlitFramebuffer
         RENDER_SCALE_BEGIN = 135, // luka: render scale (Renderer::renderScaleBegin)
         RENDER_SCALE_END = 136,
+        FINISH_SHEET = 137, // luka: sends a picture still being put together (Renderer::finishSheet)
     };
 
     constexpr u32 HEADER = 16;

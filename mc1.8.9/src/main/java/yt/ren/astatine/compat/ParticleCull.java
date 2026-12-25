@@ -27,6 +27,8 @@ public final class ParticleCull {
 	private static int stamp;
 	private static int originX, originZ, span;
 	private static boolean sectionsReady;
+	/** The grid is stamped for the first particle that is in view: most frames have none. */
+	private static boolean sectionsDue;
 	/** Render distance in chunks this pass: past it no terrain is drawn, so nothing there can hide a particle. */
 	private static int viewChunks;
 	private static float[][] planes;
@@ -53,6 +55,7 @@ public final class ParticleCull {
 		passStart = System.nanoTime();
 		active = false;
 		sectionsReady = false;
+		sectionsDue = false;
 		planes = null;
 		lastX = Integer.MIN_VALUE;
 		if (!RigFlags.PARTICLE_CULL || inReplay()) return;
@@ -60,7 +63,7 @@ public final class ParticleCull {
 		if (frustum != null && frustum.frustum != null && frustum.frustum.length >= 6) planes = frustum.frustum;
 		active = true;
 		viewChunks = net.minecraft.client.Minecraft.getInstance().options.viewDistance;
-		markSections();
+		sectionsDue = true;
 	}
 
 	private static void markSections() {
@@ -118,6 +121,10 @@ public final class ParticleCull {
 					return false;
 				}
 			}
+		}
+		if (sectionsDue) {
+			sectionsDue = false;
+			markSections();
 		}
 		if (sectionsReady && !sectionVisible(x, y, z)) {
 			skipped++;

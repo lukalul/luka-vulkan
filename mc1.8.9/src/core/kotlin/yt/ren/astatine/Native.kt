@@ -261,6 +261,8 @@ object Native {
         separateAo: Boolean,
         ctmSprites: Long,
         ctmCount: Int,
+        borderStart: Int,
+        borderThickness: Float,
     )
 
     @JvmStatic

@@ -1,5 +1,6 @@
 package yt.ren.astatine.terrain
 
+import yt.ren.astatine.render.geometry.ItemMeshes
 import net.minecraft.block.Block
 import net.minecraft.block.LiquidBlock
 import net.minecraft.block.SlabBlock
@@ -129,8 +130,22 @@ object TerrainTables {
                 if (ctmExcluded[raw]) null else Block.STATE_REGISTRY.get(raw)?.let { shaper.getModel(it) }
             }, { shaper.getModel(it) })
             for (raw in 0 until STATES) if (ctm.states[raw] != null) flags[raw] = (flags[raw].toInt() or CTM).toByte()
-            val ctmRects = if (ctm.rects.isEmpty()) 0L else Memory.allocate(ctm.rects.size * 4L)
-            for (i in ctm.rects.indices) Memory.putFloat(ctmRects + i * 4L, ctm.rects[i])
+            BlockBorders.read()
+            val borders = BlockBorders.pairs
+            var rects = ctm.rects
+            if (borders != null) {
+                for (raw in 0 until STATES) if (!ctmExcluded[raw] && BlockBorders.has(borders, raw)) flags[raw] = (flags[raw].toInt() or CTM).toByte()
+                // two rectangles per picture, inside and border, each with the place of the block's own picture
+                val places = BlockBorders.rects
+                val both = FloatArray(places.size / 12 * 16)
+                for (i in 0 until places.size / 12) for (k in 0 until 2) {
+                    places.copyInto(both, i * 16 + k * 8, i * 12 + k * 4, i * 12 + k * 4 + 4)
+                    places.copyInto(both, i * 16 + k * 8 + 4, i * 12 + 8, i * 12 + 12)
+                }
+                rects = ctm.rects + both
+            }
+            val ctmRects = if (rects.isEmpty()) 0L else Memory.allocate(rects.size * 4L)
+            for (i in rects.indices) Memory.putFloat(ctmRects + i * 4L, rects[i])
             val stream = serialize(models, ids)
             val modelData = Memory.allocate(stream.size * 4L)
             val sprites = Memory.allocate(16 * 4L)
@@ -159,7 +174,9 @@ object TerrainTables {
                     Shaderpacks.directionalShading(),
                     Shaderpacks.separateAo(),
                     ctmRects,
+                    rects.size / 8,
                     ctm.rects.size / 8,
+                    BlockBorders.thickness,
                 )
                 ctmStates = ctm.states
                 ctmActual = ctm.actual
@@ -240,10 +257,13 @@ object TerrainTables {
             stream.put(model.quads.size)
             for (face in 0..6) {
                 val quads = if (face < 6) model.getQuads(directions[face]) else model.quads
+                // a face behind one with holes in the same plane must stay behind it: only those before the first such face
+                var before = true
                 for (quad in quads) {
+                    before = before && ItemMeshes.full(quad)
                     val vertices = quad.vertices
                     for (i in 0 until 28) stream.put(if (i < vertices.size) vertices[i] else 0)
-                    stream.put(quad.face.id)
+                    stream.put(quad.face.id or (if (before) 256 else 0))
                     stream.put(quad.tintIndex)
                 }
             }

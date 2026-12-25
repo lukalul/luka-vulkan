@@ -47,10 +47,11 @@ namespace at {
         bool transferSubmitted = false;
         u64 submitNanos = 0; // luka profiler
         // luka profiler: timestamps written whenever the kind of GPU work changes (only with ASTATINE_PROFILE=1)
-        static constexpr u32 ZONE_CAPACITY = 256;
+        static constexpr u32 ZONE_CAPACITY = 8192;
         VkQueryPool zones = VK_NULL_HANDLE;
         u32 zoneCount = 0;
         u8 zoneKinds[ZONE_CAPACITY]{};
+        std::vector<std::string> zoneNames; // luka: filled while flags::TRACE_DRAWS counts down
         bool zoned = false;
         VkCommandPool transferPool = VK_NULL_HANDLE;
         VkCommandBuffer transfer = VK_NULL_HANDLE;
@@ -67,7 +68,7 @@ namespace at {
     class FrameStream {
     public:
         FrameStream(const Device &device, MemoryAllocator &allocator, u64 frameSize, u32 frames,
-                    VkBufferUsageFlags usage, u64 slack = 0);
+                    VkBufferUsageFlags usage, u64 slack = 0, bool onCard = false);
 
         void begin(u32 frame) {
             cursor = frame * frameSize;

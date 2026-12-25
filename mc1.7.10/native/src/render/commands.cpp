@@ -202,6 +202,11 @@ namespace at {
             queueIdle.wait(guard, [this] { return (queue.empty() && !executing) || !threadError.empty(); });
         }
         rethrow();
+        // whoever waits may use pictures directly: none may still be in the making
+        if (sheetOpen.load()) {
+            append(op::FINISH_SHEET, 0);
+            waitIdle();
+        }
     }
 
     /*
@@ -342,7 +347,9 @@ namespace at {
                 default: break;
             }
         }
+        if (sheet.texture && code != op::TEXTURE_UPLOAD) finishSheet();
         switch (code) {
+            case op::FINISH_SHEET: break;
             case op::DRAW: {
                 auto command = load<op::Draw>(data);
                 draw(command.layout, command.mode, data + sizeof(op::Draw), command.count);

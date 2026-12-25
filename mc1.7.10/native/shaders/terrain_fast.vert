@@ -16,9 +16,14 @@ layout(location = 0) in uvec4 inVertex;
 
 layout(location = 0) out vec4 vColor; // rgb is vertex colour times light, a is the fog factor
 layout(location = 1) out vec2 vTexCoord;
+#ifdef GREEDY
 layout(location = 2) flat out vec3 vFogColor;
 layout(location = 3) flat out ivec2 vTexture; // atlas index, alpha function
 layout(location = 4) flat out float vAlphaReference;
+#else
+// what is the same for the whole pass is read in the fragment shader: every value here costs each triangle
+layout(location = 2) flat out uvec2 vPass; // environment, atlas index with the alpha function above bit 24
+#endif
 // luka greedy meshing (only in the GREEDY build, used for the solid layer while greedy meshing is on): the sprite of a
 // merged face (min corner in 1/16384 atlas units, 14 bits each, and the size exponent in the top 4 bits); vTexture.y bit 3
 // marks a merged face, whose vTexCoord then holds the position in repeats. Without GREEDY this is the shader from before
@@ -79,7 +84,7 @@ void main() {
         vec2 lightUv = lightCoord.xy / lightCoord.w;
         if ((textureFlags & TEXTURE1_CLAMP_S) != 0) lightUv.x = clamp(lightUv.x, 0.0, 1.0);
         if ((textureFlags & TEXTURE1_CLAMP_T) != 0) lightUv.y = clamp(lightUv.y, 0.0, 1.0);
-        color *= textureLod(textures[nonuniformEXT(draw.textures.y)], lightUv, 0.0).rgb;
+        color *= textureLod(textures[draw.textures.y], lightUv, 0.0).rgb;
     }
 
     float fog = 1.0;
@@ -101,11 +106,11 @@ void main() {
 #else
     vTexCoord = atlasCoord.xy / atlasCoord.w;
 #endif
-    vFogColor = environment.fogColor.rgb;
 #ifdef GREEDY
+    vFogColor = environment.fogColor.rgb;
     vTexture = ivec2(draw.textures.x, ((flags & ALPHA_TEST) != 0 ? environment.flags.y : 7) | (merged ? 8 : 0));
-#else
-    vTexture = ivec2(draw.textures.x, (flags & ALPHA_TEST) != 0 ? environment.flags.y : 7);
-#endif
     vAlphaReference = environment.alphaReference.x;
+#else
+    vPass = uvec2(uint(draw.textures.w), uint(draw.textures.x) | uint((flags & ALPHA_TEST) != 0 ? environment.flags.y : 7) << 24);
+#endif
 }

@@ -183,11 +183,12 @@ namespace at {
     }
 
     FrameStream::FrameStream(const Device &device, MemoryAllocator &allocator, u64 frameSize, u32 frames,
-                             VkBufferUsageFlags usage, u64 slack)
+                             VkBufferUsageFlags usage, u64 slack, bool onCard)
         : frameSize(frameSize) {
         buffer = std::make_unique<GpuBuffer>(device, allocator, frameSize * frames + slack, usage,
-                                             VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                                             VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+                                             VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
+                                             (onCard ? VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT : 0),
+                                             VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, false, onCard);
         base = buffer->mapped();
     }
 } // namespace at

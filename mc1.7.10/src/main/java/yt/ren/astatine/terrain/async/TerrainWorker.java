@@ -234,7 +234,7 @@ public final class TerrainWorker extends Thread implements CaptureSink, MeshThre
 	/** Same as SectionCapture.target: pass 0 is opaque cubes or alpha tested, pass 1 translucent. */
 	private static int target(Block block, int pass) {
 		if (pass == 1) return TerrainRenderer.LAYER_TRANSLUCENT;
-		if (block.isOpaque() && block.getRenderType() == 0 && block != Blocks.GRASS) return TerrainRenderer.LAYER_SOLID;
+		if (block.isOpaque() && block.getRenderType() == 0 && (block != Blocks.GRASS || TerrainRenderer.solidGrass())) return TerrainRenderer.LAYER_SOLID;
 		return TerrainRenderer.LAYER_CUTOUT;
 	}
 

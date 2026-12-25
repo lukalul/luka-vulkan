@@ -85,6 +85,7 @@ public final class RigFlags {
 				else if (v.equals("buffer")) number = 0;
 				else number = Integer.parseInt(v);
 				if (!Native.setFlag(name, number)) return "no flag " + name;
+				rebuild = name.equals("SOLID_FACES"); // read while a section is built
 			}
 		}
 		if (rebuild) {

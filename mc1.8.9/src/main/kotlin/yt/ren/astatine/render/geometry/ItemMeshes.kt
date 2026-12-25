@@ -48,6 +48,9 @@ object ItemMeshes {
 
     /** The atlas in cells of 16 pixels: true where a texture with half-transparent pixels lies. */
     private var seeThrough: BooleanArray? = null
+
+    /** The same cells: true where a texture has any pixel that is not fully solid. */
+    private var holes: BooleanArray? = null
     private var cellsAcross = 0
     private var cellsDown = 0
 
@@ -144,6 +147,26 @@ object ItemMeshes {
         return Direction.entries.all { solid(model.getQuads(it)) } && solid(model.quads)
     }
 
+    /** Whether every pixel this face shows is fully solid. */
+    @JvmStatic
+    fun full(quad: BakedQuad): Boolean {
+        val cells = holes ?: return false
+        val data = quad.vertices
+        var lowU = 1f; var highU = 0f; var lowV = 1f; var highV = 0f
+        for (corner in 0 until 4) {
+            val u = Float.fromBits(data[corner * 7 + 4])
+            val v = Float.fromBits(data[corner * 7 + 5])
+            lowU = minOf(lowU, u); highU = maxOf(highU, u); lowV = minOf(lowV, v); highV = maxOf(highV, v)
+        }
+        // a hair inside: the edge of a texture is also the edge of its neighbour
+        val inset = 0.01f
+        val left = (lowU * cellsAcross + inset).toInt(); val right = (highU * cellsAcross - inset).toInt()
+        val top = (lowV * cellsDown + inset).toInt(); val bottom = (highV * cellsDown - inset).toInt()
+        if (left < 0 || top < 0 || right >= cellsAcross || bottom >= cellsDown) return false
+        for (y in top..bottom) for (x in left..right) if (cells[y * cellsAcross + x]) return false
+        return true
+    }
+
     /** Reads which textures have half-transparent pixels. Right after the atlas is stitched: mods throw the pictures away later. */
     @JvmStatic
     fun readAtlas(atlas: TextureAtlas) {
@@ -152,16 +175,21 @@ object ItemMeshes {
         cellsAcross = Math.round(any.width / (any.uMax - any.uMin) / CELL)
         cellsDown = Math.round(any.height / (any.vMax - any.vMin) / CELL)
         val cells = BooleanArray(cellsAcross * cellsDown)
+        val open = BooleanArray(cells.size) { true }
         for (sprite in sprites) {
             // no picture data to look at counts as half-transparent
             var partly = sprite.frameCount == 0
             for (i in 0 until sprite.frameCount) partly = partly || sprite.getFrame(i)[0].any { (it ushr 24) in 1..254 }
-            if (!partly) continue
+            var full = sprite.frameCount > 0
+            for (i in 0 until sprite.frameCount) full = full && sprite.getFrame(i)[0].all { (it ushr 24) == 255 }
             for (y in sprite.y / CELL..(sprite.y + sprite.height - 1) / CELL) for (x in sprite.x / CELL..(sprite.x + sprite.width - 1) / CELL) {
-                if (x in 0 until cellsAcross && y in 0 until cellsDown) cells[y * cellsAcross + x] = true
+                if (x !in 0 until cellsAcross || y !in 0 until cellsDown) continue
+                if (partly) cells[y * cellsAcross + x] = true
+                if (full) open[y * cellsAcross + x] = false
             }
         }
         seeThrough = cells
+        holes = open
     }
 
     /** Pictures were exchanged where they lie on the atlas (the Pack Maker does that); called while their pixels are at hand. */
@@ -184,6 +212,7 @@ object ItemMeshes {
         for (entry in entries.values) for (i in 0 until entry.size) GL.releaseMesh(entry.meshes[i])
         entries.clear()
         seeThrough = null
+        holes = null
         count = 0
         lastModel = null
         lastEntry = null

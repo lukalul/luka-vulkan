@@ -7,7 +7,7 @@
 
 namespace at::flags {
     namespace {
-        const char *const NAMES[COUNT] = {"RASTER_CULL", "RASTER_BUDGET_US", "SPLIT", "DIRECT", "NEAR_FIRST", "PRESENT_EVERY", "PRESENT_DEFER", "FAIL_PICTURES", "LEAF_CULL", "FAR_GRASS", "LEAF_LOD", "FAIL_TERRAIN", "FAIL_SCALE", "CIRCLE", "PRESENT_GAP_US", "GROUP_LIGHT"};
+        const char *const NAMES[COUNT] = {"RASTER_CULL", "RASTER_BUDGET_US", "SPLIT", "DIRECT", "NEAR_FIRST", "PRESENT_EVERY", "PRESENT_DEFER", "FAIL_PICTURES", "LEAF_CULL", "FAR_GRASS", "LEAF_LOD", "FAIL_TERRAIN", "FAIL_SCALE", "CIRCLE", "PRESENT_GAP_US", "GROUP_LIGHT", "SOLID_FACES", "MERGE_NEAR", "TRACE_DRAWS", "WHOLE_SHEETS"};
 
         int initial(Id id) {
             auto env = [](const char *name) -> const char * { return std::getenv(name); };
@@ -66,7 +66,7 @@ namespace at::flags {
                 }
                 case LEAF_LOD: {
                     const char *v = env("ASTATINE_LEAF_LOD");
-                    if (!v || !*v) return 8;
+                    if (!v || !*v) return 5;
                     if (std::strcmp(v, "off") == 0) return 0;
                     return std::max(0, std::atoi(v));
                 }
@@ -81,6 +81,18 @@ namespace at::flags {
                 }
                 case GROUP_LIGHT: {
                     const char *v = env("ASTATINE_GROUP_LIGHT");
+                    return v && (std::strcmp(v, "0") == 0 || std::strcmp(v, "off") == 0) ? 0 : 1;
+                }
+                case SOLID_FACES: {
+                    const char *v = env("ASTATINE_SOLID_FACES");
+                    return v && (std::strcmp(v, "0") == 0 || std::strcmp(v, "off") == 0) ? 0 : 1;
+                }
+                case MERGE_NEAR: {
+                    const char *v = env("ASTATINE_MERGE_NEAR");
+                    return v && (std::strcmp(v, "1") == 0 || std::strcmp(v, "on") == 0) ? 1 : 0;
+                }
+                case WHOLE_SHEETS: {
+                    const char *v = env("ASTATINE_WHOLE_SHEETS");
                     return v && (std::strcmp(v, "0") == 0 || std::strcmp(v, "off") == 0) ? 0 : 1;
                 }
                 case CIRCLE: {

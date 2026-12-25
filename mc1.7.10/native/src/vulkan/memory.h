@@ -40,7 +40,7 @@ namespace at {
         ~MemoryAllocator();
 
         Allocation allocate(const VkMemoryRequirements &requirements, VkMemoryPropertyFlags required,
-                            VkMemoryPropertyFlags preferred, bool linear);
+                            VkMemoryPropertyFlags preferred, bool linear, bool own = false);
 
         void release(const Allocation &allocation);
 
@@ -60,7 +60,8 @@ namespace at {
     class GpuBuffer {
     public:
         GpuBuffer(const Device &device, MemoryAllocator &allocator, u64 size, VkBufferUsageFlags usage,
-                  VkMemoryPropertyFlags required, VkMemoryPropertyFlags preferred = 0, bool transferShared = false);
+                  VkMemoryPropertyFlags required, VkMemoryPropertyFlags preferred = 0, bool transferShared = false,
+                  bool own = false); // own: exactly its size of memory instead of a place in a shared block
 
         ~GpuBuffer();
 

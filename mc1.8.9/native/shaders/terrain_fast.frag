@@ -1,5 +1,6 @@
 #version 450
 #extension GL_EXT_nonuniform_qualifier : require
+#extension GL_GOOGLE_include_directive : require
 
 // luka: see terrain_fast.vert.
 
@@ -8,11 +9,10 @@ layout(set = 1, binding = 0) uniform sampler2D textures[TEXTURE_CAPACITY];
 
 layout(location = 0) in vec4 vColor;
 layout(location = 1) in vec2 vTexCoord;
-layout(location = 2) flat in vec3 vFogColor;
-layout(location = 3) flat in ivec2 vTexture;
-layout(location = 4) flat in float vAlphaReference;
+#include "blocks.glsl"
+layout(location = 2) flat in uvec2 vPass;
 #ifdef GREEDY
-layout(location = 5) flat in uint vTile; // see terrain_fast.vert (GREEDY build only)
+layout(location = 3) flat in uint vTile; // see terrain_fast.vert
 
 const float UV_SCALE = 1.0 / 16384.0;
 #endif
@@ -24,30 +24,22 @@ layout(early_fragment_tests) in;
 #endif
 
 void main() {
-    // luka greedy meshing (GREEDY build): a merged face repeats its sprite, so the coordinate (vTexCoord, in repeats) wraps inside the
-    // sprite; the gradients come from the unwrapped position, so mipmaps do not jump at the seams. The flag is flat, so
-    // all four pixels of a quad take the same branch and the derivatives are valid in it.
-    vec4 texel;
+    environmentIndex = int(vPass.x);
+    vec3 vFogColor = environment.fogColor.rgb;
 #ifdef GREEDY
-    if ((vTexture.y & 8) != 0) {
-        vec2 corner = vec2(uvec2(vTile, vTile >> 14) & 0x3FFFu);
-        float size = float(1u << (vTile >> 28));
-        vec2 gradientX = dFdx(vTexCoord) * size * UV_SCALE;
-        vec2 gradientY = dFdy(vTexCoord) * size * UV_SCALE;
-        vec2 inside = clamp(fract(vTexCoord) * size, vec2(0.25), vec2(size - 0.25));
-        texel = textureGrad(textures[nonuniformEXT(vTexture.x)], (corner + inside) * UV_SCALE, gradientX, gradientY);
-    } else {
-        texel = texture(textures[nonuniformEXT(vTexture.x)], vTexCoord);
-    }
+    // the sprite repeats over the joined face: the coordinate wraps inside the sprite, the gradients come from the
+    // unwrapped position, so mipmaps do not jump at the seams
+    vec2 corner = vec2(uvec2(vTile, vTile >> 14) & 0x3FFFu);
+    float size = float(1u << (vTile >> 28));
+    vec2 inside = clamp(fract(vTexCoord) * size, vec2(0.25), vec2(size - 0.25));
+    vec2 scaled = vTexCoord * (size * UV_SCALE);
+    vec4 texel = textureGrad(textures[vPass.y & 0xFFFFFFu], (corner + inside) * UV_SCALE, dFdx(scaled), dFdy(scaled));
 #else
-    texel = texture(textures[nonuniformEXT(vTexture.x)], vTexCoord);
+    vec4 texel = texture(textures[vPass.y & 0xFFFFFFu], vTexCoord); // one atlas for the whole pass
 #endif
 #ifndef NO_DISCARD
-#ifdef GREEDY
-    int alphaFunction = vTexture.y & 7;
-#else
-    int alphaFunction = vTexture.y;
-#endif
+    int alphaFunction = int(vPass.y >> 24);
+    float vAlphaReference = environment.alphaReference.x;
     if (alphaFunction == 4) {
         if (texel.a <= vAlphaReference) discard;
     } else if (alphaFunction != 7) {

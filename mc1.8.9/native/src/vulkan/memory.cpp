@@ -12,11 +12,11 @@ namespace at {
     }
 
     Allocation MemoryAllocator::allocate(const VkMemoryRequirements &requirements, VkMemoryPropertyFlags required,
-                                         VkMemoryPropertyFlags preferred, bool linear) {
+                                         VkMemoryPropertyFlags preferred, bool linear, bool own) {
         u32 first = device.memoryType(requirements.memoryTypeBits, required, preferred);
         u64 size = requirements.size;
         u64 alignment = requirements.alignment;
-        bool whole = size >= BLOCK_SIZE / 2;
+        bool whole = own || size >= BLOCK_SIZE / 2;
         VkResult result = VK_ERROR_OUT_OF_DEVICE_MEMORY;
         // The preferred type first, then every other type that meets `required`. One type can be full while the card is
         // not: memory that is on the card and visible to the CPU is a 256 MB window on many cards, shared by every
@@ -92,7 +92,7 @@ namespace at {
     }
 
     GpuBuffer::GpuBuffer(const Device &device, MemoryAllocator &allocator, u64 size, VkBufferUsageFlags usage,
-                         VkMemoryPropertyFlags required, VkMemoryPropertyFlags preferred, bool transferShared)
+                         VkMemoryPropertyFlags required, VkMemoryPropertyFlags preferred, bool transferShared, bool own)
         : size(size), device(device), allocator(allocator) {
         VkBufferCreateInfo info{.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
         info.size = size;
@@ -108,7 +108,7 @@ namespace at {
         VkMemoryRequirements requirements;
         vkGetBufferMemoryRequirements(device.handle, handle, &requirements);
         try {
-            allocation = allocator.allocate(requirements, required, preferred, true);
+            allocation = allocator.allocate(requirements, required, preferred, true, own);
         } catch (...) {
             vkDestroyBuffer(device.handle, handle, nullptr); // luka: no leaked buffer when its memory cannot be had
             throw;

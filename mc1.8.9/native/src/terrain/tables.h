@@ -7,8 +7,11 @@
 
 namespace at::terrain {
     constexpr u32 STATES = 65536;
-    constexpr u32 LAYERS = 4;
+    constexpr u32 LAYERS = 5;
     constexpr u32 TRANSLUCENT = 3;
+    // luka (2026-12-24): faces of the solid layer that were joined with their neighbours. Drawn right after layer 0 with
+    // shaders of their own (terrain_fast built with GREEDY); the game itself never asks for this layer.
+    constexpr u32 MERGED = 4;
     constexpr u32 BUCKETS = 7;
     constexpr u32 UNASSIGNED = 6;
 
@@ -52,7 +55,7 @@ namespace at::terrain {
         u8 face;
         i8 tint;
         u8 bucket;
-        u8 pad;
+        u8 full; // luka: no pixel of it is see-through
     };
 
     struct Model {
@@ -93,6 +96,10 @@ namespace at::terrain {
         std::vector<i16> packIds;
         std::vector<Sprite> ctmSprites;
         std::vector<Sprite> ctmBases; // the sprite each tile replaces; maxU == 0 when unknown
+        // luka: block borders. A face number with the top bit set is 0x8000 | picture << 8 | joined sides and corners;
+        // the picture's two tiles (inside, border) are at borderStart + picture * 2.
+        u32 borderStart = 0;
+        float borderThickness = 0.0f;
 
         [[nodiscard]] const BlockInfo &block(u16 state) const { return blocks[state]; }
 
