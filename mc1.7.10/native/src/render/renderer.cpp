@@ -274,6 +274,17 @@ namespace at {
         pendingTextures.push_back(texture);
     }
 
+    // luka: a picture made, drawn and let go within one frame (the loading screens' own framebuffer) has no image left when
+    // finishSetup comes to it, but the frame still draws into it and reads it: without this it stays in the layout it was
+    // made with, and what such a read gives is up to the driver.
+    void Renderer::settle(Texture *texture) {
+        if (!recording || !texture->image || texture->pendingSerial != serial ||
+            texture->layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) return;
+        imageBarrier(setup, texture->image->handle, VK_IMAGE_ASPECT_COLOR_BIT, texture->image->levels, texture->layout,
+                     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        texture->layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    }
+
     void Renderer::trackDepth(GpuImage *image) {
         ensureRecording();
         pendingDepth.push_back(image);
@@ -544,6 +555,8 @@ namespace at {
             pendingClear = 0;
             bindTarget(surface.get());
         }
+        // luka: a slot may still hold this picture; the next draw that reads the slot would touch freed memory
+        state.forget(&framebuffer->texture);
         framebuffer->texture.detach();
         framebuffers.erase(framebuffer);
         defer([framebuffer] { delete framebuffer; });
@@ -1469,6 +1482,9 @@ namespace at {
         surface->sync(sync, main, false);
         try {
             submit(sync);
+            // luka: what frames let go of is freed oldest frame first. Without this, a shader pack switched off in this
+            // frame was freed before the sets the frames in front of it still had to give back to it
+            for (u32 ahead = 1; ahead < FRAMES; ahead++) frames[(frameIndex + ahead) % FRAMES]->await();
             frame->await();
             beginRecording();
         } catch (const std::exception &e) {

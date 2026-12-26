@@ -196,10 +196,14 @@ object ItemMeshes {
     @JvmStatic
     fun picturesChanged(atlas: TextureAtlas, sprites: List<TextureAtlasSprite>) {
         val cells = seeThrough
+        val open = holes
         if (cells != null) for (sprite in sprites) {
             val partly = sprite.frameCount == 0 || (0 until sprite.frameCount).any { i -> sprite.getFrame(i)[0].any { (it ushr 24) in 1..254 } }
+            val full = sprite.frameCount > 0 && (0 until sprite.frameCount).all { i -> sprite.getFrame(i)[0].all { (it ushr 24) == 255 } }
             for (y in sprite.y / CELL..(sprite.y + sprite.height - 1) / CELL) for (x in sprite.x / CELL..(sprite.x + sprite.width - 1) / CELL) {
-                if (x in 0 until cellsAcross && y in 0 until cellsDown) cells[y * cellsAcross + x] = partly
+                if (x !in 0 until cellsAcross || y !in 0 until cellsDown) continue
+                cells[y * cellsAcross + x] = partly
+                if (open != null) open[y * cellsAcross + x] = !full
             }
         }
         for (entry in entries.values) entry.solid = -1

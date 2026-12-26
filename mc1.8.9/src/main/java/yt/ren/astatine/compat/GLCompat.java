@@ -455,6 +455,12 @@ public final class GLCompat {
 			Fbo fbo = FRAMEBUFFERS.remove(id);
 			if (fbo != null && fbo == boundFbo) boundFbo = null;
 			if (fbo != null && fbo == readFbo) readFbo = null;
+			// the name given to its picture must not outlive it (a mod may have kept the name)
+			Tex color = fbo == null || fbo.color == 0 ? null : TEXTURES.get(fbo.color);
+			if (color != null && color.ownedByFramebuffer) {
+				TEXTURES.remove(fbo.color);
+				TextureNames.remove(fbo.color);
+			}
 		}
 		if (handle == mainFramebuffer) mainFramebuffer = 0L;
 	}
@@ -587,7 +593,36 @@ public final class GLCompat {
 		int base = base(tex.internalFormat);
 		// one- and two-component pictures keep a copy, so a later swizzle (GL_TEXTURE_SWIZZLE_*) can be applied to them
 		if (tex.copy == null && (base >= 1 && base <= 6) && (long) tex.width * tex.height <= 4096L * 4096L) tex.copy = new byte[tex.width * tex.height * 4];
-		ByteBuffer out = ByteBuffer.allocateDirect(width * height * 4).order(ByteOrder.nativeOrder());
+		if (base == 0 && format == 0x80E1 && !swap && tex.copy == null && plain(tex.swizzle)) { // already what the renderer stores
+			if (stride == width * 4 || height == 1) {
+				Native.textureUpload(handle, 0, x, y, width, height, MemoryUtil.memAddress0(pixels) + start);
+				return;
+			}
+			ByteBuffer rows = MemoryUtil.memAlloc(width * height * 4);
+			try {
+				long from = MemoryUtil.memAddress0(pixels) + start, to = MemoryUtil.memAddress0(rows);
+				for (int row = 0; row < height; row++) MemoryUtil.memCopy(from + (long) row * stride, to + (long) row * width * 4, width * 4L);
+				Native.textureUpload(handle, 0, x, y, width, height, to);
+			} finally {
+				MemoryUtil.memFree(rows);
+			}
+			return;
+		}
+		// freed at once: an animated texture sends a picture every tick, more than the collector would clear away in time
+		ByteBuffer out = MemoryUtil.memAlloc(width * height * 4);
+		try {
+			convert(tex, x, y, width, height, format, components, pixelBytes, stride, start, swap, base, pixels, out);
+			Native.textureUpload(handle, 0, x, y, width, height, MemoryUtil.memAddress0(out));
+		} finally {
+			MemoryUtil.memFree(out);
+		}
+	}
+
+	private static boolean plain(int[] swizzle) {
+		return swizzle[0] == 0x1903 && swizzle[1] == 0x1904 && swizzle[2] == 0x1905 && swizzle[3] == 0x1906;
+	}
+
+	private static void convert(Tex tex, int x, int y, int width, int height, int format, int components, int pixelBytes, int stride, int start, boolean swap, int base, ByteBuffer pixels, ByteBuffer out) {
 		int[] rgba = new int[4];
 		for (int row = 0; row < height; row++) {
 			int at = start + row * stride;
@@ -630,7 +665,6 @@ public final class GLCompat {
 				putSwizzled(out, tex, rgba);
 			}
 		}
-		Native.textureUpload(handle, 0, x, y, width, height, MemoryUtil.memAddress0(out));
 	}
 
 	/** Writes one RGBA pixel as the renderer's BGRA, through the picture's swizzle. */
@@ -660,13 +694,17 @@ public final class GLCompat {
 		if (tex.swizzle[index] == value) return;
 		tex.swizzle[index] = value;
 		if (tex.copy == null || !TextureNames.has(bound) || tex.width <= 0 || tex.height <= 0) return;
-		ByteBuffer out = ByteBuffer.allocateDirect(tex.width * tex.height * 4).order(ByteOrder.nativeOrder());
-		int[] rgba = new int[4];
-		for (int i = 0; i < tex.copy.length; i += 4) {
-			rgba[0] = tex.copy[i] & 255; rgba[1] = tex.copy[i + 1] & 255; rgba[2] = tex.copy[i + 2] & 255; rgba[3] = tex.copy[i + 3] & 255;
-			putSwizzled(out, tex, rgba);
+		ByteBuffer out = MemoryUtil.memAlloc(tex.width * tex.height * 4);
+		try {
+			int[] rgba = new int[4];
+			for (int i = 0; i < tex.copy.length; i += 4) {
+				rgba[0] = tex.copy[i] & 255; rgba[1] = tex.copy[i + 1] & 255; rgba[2] = tex.copy[i + 2] & 255; rgba[3] = tex.copy[i + 3] & 255;
+				putSwizzled(out, tex, rgba);
+			}
+			Native.textureUpload(TextureNames.handle(bound), 0, 0, 0, tex.width, tex.height, MemoryUtil.memAddress0(out));
+		} finally {
+			MemoryUtil.memFree(out);
 		}
-		Native.textureUpload(TextureNames.handle(bound), 0, 0, 0, tex.width, tex.height, MemoryUtil.memAddress0(out));
 	}
 
 	public static int glGenFramebuffers() {

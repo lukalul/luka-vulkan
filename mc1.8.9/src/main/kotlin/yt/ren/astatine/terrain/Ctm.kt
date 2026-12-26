@@ -148,6 +148,8 @@ object Ctm {
         val tiles: List<Tile>,
         val tileNames: List<String>,
         val blocks: List<BlockFilter>,
+        /** The `metadata` values a rule for textures accepts as a bit mask, -1 for any. Rules for blocks carry theirs per block. */
+        val metas: Int,
         val connect: Connect,
         val faces: Int,
         val weight: Int,
@@ -164,7 +166,8 @@ object Ctm {
 
         fun covers(face: Int): Boolean = faces and (1 shl face) != 0 && (!method.sidesOnly || face >= 2)
 
-        fun acceptsState(state: BlockState, raw: Int): Boolean = blocks.isEmpty() || blocks.any { it.accepts(state, raw) }
+        fun acceptsState(state: BlockState, raw: Int): Boolean =
+            if (blocks.isEmpty()) metas == -1 || metas and (1 shl (raw and 15)) != 0 else blocks.any { it.accepts(state, raw) }
     }
 
     /** A recipe ready for the worker threads. */
@@ -486,7 +489,9 @@ object Ctm {
                 else -> tileNames = listOf(stem)
             }
         }
-        val blocks = blockNames.mapNotNull { blockFilter(it) }
+        val metaWords = words("metadata")
+        val metas = if (metaWords.isEmpty()) -1 else metaMask(metaWords)
+        val blocks = blockNames.mapNotNull { blockFilter(it, metas) }
         val sprites = tileNames.map { spriteNameOf(it) }
         if (sprites.isEmpty() && blocks.isEmpty()) return null
 
@@ -541,6 +546,7 @@ object Ctm {
             tiles = tiles,
             tileNames = sprites,
             blocks = blocks,
+            metas = metas,
             connect = connect,
             faces = faces,
             weight = text("weight")?.toIntOrNull() ?: 0,
@@ -613,7 +619,20 @@ object Ctm {
         return "$namespace:$name"
     }
 
-    private fun blockFilter(word: String): BlockFilter? {
+    /** Metadata values and ranges (0-15) as a bit mask. */
+    private fun metaMask(words: List<String>): Int {
+        var bits = 0
+        for (word in words) {
+            val range = word.split('-')
+            val from = range[0].trim().toIntOrNull() ?: continue
+            val to = range.getOrNull(1)?.trim()?.toIntOrNull() ?: from
+            for (m in from..to) if (m in 0..15) bits = bits or (1 shl m)
+        }
+        return bits
+    }
+
+    /** [ruleMetas] is the rule's own `metadata`, used by a word that names no values itself. */
+    private fun blockFilter(word: String, ruleMetas: Int): BlockFilter? {
         val parts = word.split(':')
         var namespace = "minecraft"
         var name = parts[0]
@@ -637,17 +656,11 @@ object Ctm {
                 properties[part.substringBefore('=').lowercase()] =
                     part.substringAfter('=').split(',').map { it.trim().lowercase() }.toSet()
             } else {
-                var bits = 0
-                for (piece in part.split(',')) {
-                    val range = piece.split('-')
-                    val from = range[0].trim().toIntOrNull() ?: continue
-                    val to = range.getOrNull(1)?.trim()?.toIntOrNull() ?: from
-                    for (m in from..to) if (m in 0..15) bits = bits or (1 shl m)
-                }
+                val bits = metaMask(part.split(','))
                 metas = if (metas == -1) bits else metas or bits
             }
         }
-        return BlockFilter(block, metas, properties)
+        return BlockFilter(block, if (metas == -1) ruleMetas else metas, properties)
     }
 
     private fun biomes(words: List<String>): BooleanArray? {

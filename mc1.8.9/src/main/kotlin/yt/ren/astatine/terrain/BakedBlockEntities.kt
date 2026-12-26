@@ -357,7 +357,11 @@ object BakedBlockEntities {
     fun resolve(world: WorldView, pos: BlockPos, state: BlockState, entity: BlockEntity, result: Result) {
         result.model = NOT_BAKED
         result.dynamic = true
-        if (!active()) return
+        if (!active()) {
+            // a shader pack was switched on: the board or pole is no longer in the chunk, so its renderer draws it again
+            if (entity is SignBlockEntity || entity is BannerBlockEntity) (entity as LidBaked).`astatine$built`(false)
+            return
+        }
         val type = state.block.renderType
         if (type == -2 || (type == -1 && (state.block is ChestBlock || state.block is EnderChestBlock))) {
             // something hid this block on purpose (render type -1 is not what these blocks normally answer)

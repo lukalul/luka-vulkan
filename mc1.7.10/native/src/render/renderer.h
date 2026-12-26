@@ -127,6 +127,9 @@ namespace at {
 
         void track(class Texture *texture);
 
+        // luka: readies a tracked picture now, because it is about to lose its image (see finishSetup)
+        void settle(class Texture *texture);
+
         void trackDepth(GpuImage *image);
 
         void clear(i32 mask);

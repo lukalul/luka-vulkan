@@ -43,6 +43,7 @@ namespace at {
         if (!image) return;
         Renderer &renderer = Renderer::get();
         renderer.dropSheet(this);
+        renderer.settle(this);
         GpuImage *owned = renderTarget ? nullptr : image;
         GpuImage *source = image;
         VkImageView oldViews[17];

@@ -16,10 +16,11 @@ import java.util.List;
  * luka: name tags are not drawn through the shader pack. While a pack renders the world they are only recorded, and
  * after the pack's final pass they are drawn as without a pack (vanilla colours, the faint see-through pass and the
  * normal pass), into the game framebuffer whose depth was filled from the pack's depth. So they keep vanilla's depth
- * behaviour and no pack pass (lighting, TAA) touches the text.
+ * behaviour and no pack pass (lighting, TAA) touches the text. Other mods' see-through drawings can go the same way
+ * ({@link ShaderpackApi#afterPack}): packs drop faint pixels.
  */
 public final class NameTags {
-	private static final List<Tag> TAGS = new ArrayList<>();
+	private static final List<Tag> TAGS = new ArrayList<>(), OVERLAYS = new ArrayList<>();
 	private static final FloatBuffer MATRIX = BufferUtils.createFloatBuffer(16);
 	private static boolean replaying;
 
@@ -45,6 +46,19 @@ public final class NameTags {
 		return true;
 	}
 
+	/** The same for anything a mod draws into the world. True when the draw is taken over. */
+	static boolean defer(Runnable draw) {
+		if (replaying || !Shaderpacks.isWorldActive()) {
+			return false;
+		}
+
+		if (!Shaderpacks.isRenderingShadows()) {
+			OVERLAYS.add(new Tag(draw, null, matrix(GL11.GL_MODELVIEW_MATRIX), matrix(GL11.GL_PROJECTION_MATRIX)));
+		}
+
+		return true;
+	}
+
 	private static float[] matrix(int name) {
 		MATRIX.clear();
 		GlStateManager.getFloat(name, MATRIX);
@@ -64,13 +78,13 @@ public final class NameTags {
 	 * Called after the pack's final pass, outside it.
 	 */
 	public static void drawRecorded(float tickDelta) {
-		if (TAGS.isEmpty()) {
+		if (TAGS.isEmpty() && OVERLAYS.isEmpty()) {
 			return;
 		}
 
 		if (!MainTarget.copyDepthToGame()) {
 			// no world depth to test against: drop them rather than show every tag through walls
-			TAGS.clear();
+			clear();
 			return;
 		}
 
@@ -100,20 +114,34 @@ public final class NameTags {
 				tag.draw.run();
 			}
 
+			minecraft.gameRenderer.disableLightMap();
+			// the game's own tag drawing ends with lighting on, for the entity after it; here the overlay comes next
+			GlStateManager.disableLighting();
+
+			for (Tag overlay : OVERLAYS) {
+				GlStateManager.matrixMode(GL11.GL_PROJECTION);
+				load(overlay.projection);
+				GlStateManager.matrixMode(GL11.GL_MODELVIEW);
+				load(overlay.modelView);
+				GlStateManager.color4f(1.0f, 1.0f, 1.0f, 1.0f);
+				overlay.draw.run();
+				// a drawing made for the middle of the world may leave these on, and the hotbar would be dark
+				minecraft.gameRenderer.disableLightMap();
+				GlStateManager.disableLighting();
+			}
+
 			GlStateManager.matrixMode(GL11.GL_PROJECTION);
 			GlStateManager.popMatrix();
 			GlStateManager.matrixMode(GL11.GL_MODELVIEW);
 			GlStateManager.popMatrix();
-			minecraft.gameRenderer.disableLightMap();
-			// the game's own tag drawing ends with lighting on, for the entity after it; here the overlay comes next
-			GlStateManager.disableLighting();
 		} finally {
 			replaying = false;
-			TAGS.clear();
+			clear();
 		}
 	}
 
 	public static void clear() {
 		TAGS.clear();
+		OVERLAYS.clear();
 	}
 }

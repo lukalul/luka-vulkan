@@ -197,4 +197,13 @@ public final class ShaderpackApi {
 		String trimmed = text.trim();
 		return trimmed.length() <= MAX_MESSAGE ? trimmed : trimmed.substring(0, MAX_MESSAGE - 3) + "...";
 	}
+
+	/**
+	 * For a mod that draws something see-through into the world: while a pack renders the world, runs {@code draw} after the
+	 * pack's last pass instead, with the matrices of now and the world's depth. True when it was taken over; false when no
+	 * pack renders, and the mod draws at once.
+	 */
+	public static boolean afterPack(Runnable draw) {
+		return NameTags.defer(draw);
+	}
 }
