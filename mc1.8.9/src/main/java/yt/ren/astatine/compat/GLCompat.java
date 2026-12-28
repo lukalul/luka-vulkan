@@ -35,6 +35,8 @@ public final class GLCompat {
 
 	private static synchronized void glTrace(String line) {
 		try {
+			if (!(line.startsWith("draw ") || line.startsWith("mat ") || line.startsWith("elem[")
+					|| line.startsWith("getUni") || line.startsWith("link "))) return;
 			if (!glTraceHooked) {
 				glTraceHooked = true;
 				Runtime.getRuntime().addShutdownHook(new Thread(GLCompat::flushTrace, "astatine-gl-trace"));
