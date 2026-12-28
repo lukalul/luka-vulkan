@@ -1151,24 +1151,45 @@ public final class GLCompat {
 		storeBufferData(target, copyBytes(data));
 	}
 
+	private static void traceSub(String kind, String order, int target, long offset, ByteBuffer copy) {
+		if (copy == null || glTraceLines >= 500) return;
+		ByteBuffer d = copy.duplicate();
+		byte[] b = new byte[Math.min(24, d.remaining())];
+		d.get(b);
+		StringBuilder hex = new StringBuilder();
+		for (byte value : b) hex.append(String.format("%02x", value & 0xFF));
+		glTrace("sub[" + kind + " order=" + order + "] tgt=" + target + " off=" + offset + " avail=" + copy.remaining()
+				+ " head=" + hex);
+	}
+
 	public static void glBufferSubData(int target, long offset, ByteBuffer data) {
-		storeBufferPatch(target, offset, copyBytes(data));
+		ByteBuffer copy = copyBytes(data);
+		traceSub("ByteBuffer", data == null ? "?" : String.valueOf(data.order()), target, offset, copy);
+		storeBufferPatch(target, offset, copy);
 	}
 
 	public static void glBufferSubData(int target, long offset, FloatBuffer data) {
-		storeBufferPatch(target, offset, copyBytes(data));
+		ByteBuffer copy = copyBytes(data);
+		traceSub("FloatBuffer", data == null ? "?" : String.valueOf(data.order()), target, offset, copy);
+		storeBufferPatch(target, offset, copy);
 	}
 
 	public static void glBufferSubData(int target, long offset, IntBuffer data) {
-		storeBufferPatch(target, offset, copyBytes(data));
+		ByteBuffer copy = copyBytes(data);
+		traceSub("IntBuffer", data == null ? "?" : String.valueOf(data.order()), target, offset, copy);
+		storeBufferPatch(target, offset, copy);
 	}
 
 	public static void glBufferSubData(int target, long offset, java.nio.ShortBuffer data) {
-		storeBufferPatch(target, offset, copyBytes(data));
+		ByteBuffer copy = copyBytes(data);
+		traceSub("ShortBuffer", data == null ? "?" : String.valueOf(data.order()), target, offset, copy);
+		storeBufferPatch(target, offset, copy);
 	}
 
 	public static void glBufferSubData(int target, long offset, java.nio.DoubleBuffer data) {
-		storeBufferPatch(target, offset, copyBytes(data));
+		ByteBuffer copy = copyBytes(data);
+		traceSub("DoubleBuffer", data == null ? "?" : String.valueOf(data.order()), target, offset, copy);
+		storeBufferPatch(target, offset, copy);
 	}
 
 	public static ByteBuffer glMapBuffer(int target, int access, long length, ByteBuffer old) {
