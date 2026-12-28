@@ -2,11 +2,13 @@
 
 #include "core/crash.h"
 #include "core/error.h"
+#include "core/flags.h"
 #include "core/prof.h"
 #include "render/geometry.h"
 #include "render/renderer.h"
 #include "render/targets.h"
 #include "render/texture.h"
+#include "vulkan/device.h"
 #include "vulkan/frame.h"
 #include "terrain/terrain.h"
 
@@ -210,16 +212,95 @@ namespace at {
     }
 
     /*
-     * luka: a Reflex-style mode. Called by the game before it reads input for a frame: waits
-     * until every queued command has run and the GPU has finished the last frame, so the frame about to be made starts
-     * from input read with nothing in front of it. Costs frame rate whenever the GPU or the render thread is the slow
-     * side (they no longer overlap with the game); with a frame cap it costs nothing that the cap was not already taking.
+     * luka: a Reflex-style mode. Called by the game before it reads input for a frame.
+     *
+     * Waiting for everything to be done before a frame is started gives the least delay, but then the game and the
+     * graphics card never work at the same time, and the frame rate falls by a third to more than a half when the card is
+     * busy. What delays a frame most is not that overlap but the time it stands in line behind finished ones. The game waits for
+     * the frame two back anyway, only later: after it has read the input. Waiting for it here, before the input, takes that time out of
+     * the delay (a sixth to two fifths less with a busy card) and costs next to no frame rate.
      */
     void Renderer::latencyWait() {
+        const int mode = flags::get(flags::LATENCY);
+        if (mode && FRAMES > 2) {
+            // frames this short (over 2,000 a second) may have one more in line: it adds next to no delay and keeps the card fed
+            if (latencyShort ? frameNanos > SHORT_NANOS * 5 / 4 : frameNanos < SHORT_NANOS * 4 / 5) latencyShort = !latencyShort;
+            const u32 back = FRAMES > 3 && latencyShort && threaded ? 3 : 2;
+            u64 number;
+            u32 slot;
+            {
+                std::lock_guard guard(queueLock);
+                number = framesSubmitted;
+                if (number <= back || framesPresented + 1 < number) return;
+                slot = latencySlots[(number - back) % LATENCY_KEPT];
+            }
+            if (mode == 1) {
+                prof::Scope timed(prof::FENCE_WAIT);
+                waitFence(*contextValue->device, frames[slot]->fence, "an earlier frame (low latency)");
+            }
+            if (flags::get(flags::LATENCY_TRACE)) traceLatency(number, prof::now());
+            return;
+        }
         waitIdle();
         if (frames.empty()) return;
-        prof::Scope timed(prof::FENCE_WAIT);
-        waitFence(*contextValue->device, frames[(frameIndex + FRAMES - 1) % FRAMES]->fence, "the last frame (low latency)");
+        {
+            prof::Scope timed(prof::FENCE_WAIT);
+            waitFence(*contextValue->device, frames[(frameIndex + FRAMES - 1) % FRAMES]->fence, "the last frame (low latency)");
+        }
+        if (flags::get(flags::LATENCY_TRACE)) traceLatency(framesSubmitted, prof::now());
+    }
+
+    // Diagnostic: a thread of its own waits for the card to be done with each frame and prints how long that took.
+    void Renderer::traceLatency(u64 number, u64 started) {
+        struct Entry { u64 number, started; };
+        static std::mutex lock;
+        static std::condition_variable ready;
+        static std::deque<Entry> entries;
+        static bool running = false;
+        std::lock_guard guard(lock);
+        entries.push_back({number, started});
+        ready.notify_one();
+        if (running) return;
+        running = true;
+        std::thread([this] {
+            std::vector<u64> took;
+            u64 printed = prof::now();
+            while (true) {
+                Entry entry{};
+                {
+                    std::unique_lock wait(lock);
+                    ready.wait(wait, [] { return !entries.empty(); });
+                    entry = entries.front();
+                    entries.pop_front();
+                }
+                u32 slot = 0;
+                bool old = false;
+                {
+                    std::unique_lock wait(queueLock);
+                    queueIdle.wait(wait, [&] { return framesPresented > entry.number; });
+                    old = framesPresented > entry.number + FRAMES - 1;
+                    slot = latencySlots[entry.number % LATENCY_KEPT];
+                }
+                if (old) continue; // the slot is another frame's already
+                vkWaitForFences(contextValue->device->handle, 1, &frames[slot]->fence, VK_TRUE, 1'000'000'000ull);
+                const u64 now = prof::now();
+                {
+                    std::lock_guard wait(queueLock);
+                    if (framesPresented > entry.number + FRAMES - 1) continue;
+                }
+                took.push_back(now - entry.started);
+                if (now - printed < 2'000'000'000ull || took.size() < 20) continue;
+                std::sort(took.begin(), took.end());
+                u64 sum = 0;
+                for (u64 one: took) sum += one;
+                std::fprintf(stderr, "[latency] mode %d: %zu frames, start to done %.0f us, middle %.0f, slowest 1%% %.0f\n",
+                             flags::get(flags::LATENCY), took.size(), static_cast<double>(sum) / static_cast<double>(took.size()) / 1000.0,
+                             static_cast<double>(took[took.size() / 2]) / 1000.0, static_cast<double>(took[took.size() * 99 / 100]) / 1000.0);
+                std::fflush(stderr);
+                took.clear();
+                printed = now;
+            }
+        }).detach();
     }
 
     void Renderer::finishFrame() {
@@ -431,6 +512,7 @@ namespace at {
                 present();
                 {
                     std::lock_guard guard(queueLock);
+                    latencySlots[framesPresented % LATENCY_KEPT] = (frameIndex + FRAMES - 1) % FRAMES;
                     framesPresented++;
                 }
                 prof::frame();

@@ -30,6 +30,8 @@ namespace at::flags {
         MERGE_NEAR,       // ASTATINE_MERGE_NEAR: 1 = equal solid faces are joined at any distance, 0 = only past LEAF_LOD (default); meshes built later
         TRACE_DRAWS,      // diagnostic (needs ASTATINE_PROFILE): N = print the card time of every single draw of N frames
         WHOLE_SHEETS,     // ASTATINE_WHOLE_SHEETS: 1 = a big picture filled in small pieces is put together first and sent whole (default), 2 = and later pieces are collected too (always so on Qualcomm)
+        LATENCY,          // ASTATINE_LATENCY, what low latency waits for before input is read: 1 = the frame two back (default), 0 = everything, 2 = nothing (to compare)
+        LATENCY_TRACE,    // diagnostic: 1 = print the time from a frame's start to the card being done with it (needs low latency on)
         COUNT
     };
 

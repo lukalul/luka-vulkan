@@ -9,10 +9,10 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import yt.ren.astatine.Native;
 
 /**
- * luka low-latency mode (2026-12-01): with the system property luka.lowLatency=true (set by luka's Performance option),
- * each pass of the game loop starts by waiting until the render thread and the GPU are done with the previous frame,
- * so input is read with no frames queued in front of it, as NVIDIA Reflex does. The property is looked at twice a
- * second, not every frame.
+ * luka low-latency mode: with the system property luka.lowLatency=true (set by luka's Performance option), each pass of the
+ * game loop starts by waiting for the frame two back. The game has to wait for that frame anyway before it can record the next
+ * one; waiting before input is read instead of after it makes the frame show newer input for next to no FPS (see
+ * Renderer::latencyWait). The property is looked at twice a second, not every frame.
  */
 @Mixin(Minecraft.class)
 public abstract class LowLatencyMixin {

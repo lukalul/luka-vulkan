@@ -7,7 +7,7 @@
 
 namespace at::flags {
     namespace {
-        const char *const NAMES[COUNT] = {"RASTER_CULL", "RASTER_BUDGET_US", "SPLIT", "DIRECT", "NEAR_FIRST", "PRESENT_EVERY", "PRESENT_DEFER", "FAIL_PICTURES", "FAIL_TERRAIN", "FAIL_SCALE", "CIRCLE", "PRESENT_GAP_US", "GROUP_LIGHT", "WHOLE_SHEETS"};
+        const char *const NAMES[COUNT] = {"RASTER_CULL", "RASTER_BUDGET_US", "SPLIT", "DIRECT", "NEAR_FIRST", "PRESENT_EVERY", "PRESENT_DEFER", "FAIL_PICTURES", "FAIL_TERRAIN", "FAIL_SCALE", "CIRCLE", "PRESENT_GAP_US", "GROUP_LIGHT", "WHOLE_SHEETS", "LATENCY", "LATENCY_TRACE"};
 
         int initial(Id id) {
             auto env = [](const char *name) -> const char * { return std::getenv(name); };
@@ -72,6 +72,10 @@ namespace at::flags {
                 case WHOLE_SHEETS: {
                     const char *v = env("ASTATINE_WHOLE_SHEETS");
                     return v ? (std::strcmp(v, "off") == 0 ? 0 : std::max(0, std::min(std::atoi(v), 2))) : 1;
+                }
+                case LATENCY: {
+                    const char *v = env("ASTATINE_LATENCY");
+                    return v && *v ? std::clamp(std::atoi(v), 0, 2) : 1;
                 }
                 case CIRCLE: {
                     const char *v = env("ASTATINE_CIRCLE");

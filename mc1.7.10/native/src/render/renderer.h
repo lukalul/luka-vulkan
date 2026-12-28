@@ -248,6 +248,7 @@ namespace at {
         void waitIdle();
         // luka: low-latency mode, see commands.cpp
         void latencyWait();
+        void traceLatency(u64 number, u64 started);
 
         void beginCapture();
 
@@ -556,6 +557,10 @@ namespace at {
         bool threaded = false;
         u64 framesSubmitted = 0;
         u64 framesPresented = 0;
+        // luka: low-latency mode, see commands.cpp
+        static constexpr u32 LATENCY_KEPT = 8;
+        u32 latencySlots[LATENCY_KEPT] = {};       // which frame slot the last frames used; under queueLock
+        bool latencyShort = false;                 // game thread: frames are short enough for one more in line
         std::string threadError;
         std::thread renderThread;
 
