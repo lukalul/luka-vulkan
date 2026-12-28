@@ -202,8 +202,13 @@ add_custom_target(embed_shaders DEPENDS "${SHADER_STAMP}")
 
 file(GLOB_RECURSE SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp")
 file(GLOB_RECURSE HEADERS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/*.h")
+list(FILTER SOURCES EXCLUDE REGEX "/src/compat/.*\\.cpp$")
+list(FILTER HEADERS EXCLUDE REGEX "/src/compat/.*\\.h$")
 
 add_library(astatine SHARED ${SOURCES} ${HEADERS})
+if (WIN32)
+    target_sources(astatine PRIVATE src/compat/compat_host.cpp)
+endif ()
 add_dependencies(astatine embed_shaders)
 target_include_directories(astatine PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
@@ -230,6 +235,25 @@ else ()
         target_link_options(astatine PRIVATE $<$<CONFIG:Release>:LINKER:--exclude-libs,ALL,-s,-O1,--as-needed>)
         target_link_libraries(astatine PRIVATE dl pthread)
     endif ()
+endif ()
+
+set(ASTATINE_PLATFORM "${ASTATINE_OS}-${ASTATINE_ARCH}")
+
+if (WIN32)
+    add_library(astatine_opengl32 SHARED src/compat/gl_proxy.cpp)
+    set_target_properties(astatine_opengl32 PROPERTIES OUTPUT_NAME opengl32 PREFIX "")
+    target_include_directories(astatine_opengl32 PRIVATE
+        "${ASTATINE_JAVA_HOME}/include"
+        "${ASTATINE_JAVA_HOME}/include/${JNI_PLATFORM_INCLUDE}"
+    )
+    if (MSVC)
+        target_compile_options(astatine_opengl32 PRIVATE /W4 /permissive- /EHsc /utf-8)
+    endif ()
+    add_custom_command(TARGET astatine_opengl32 POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${ASTATINE_OUTPUT_DIR}/${ASTATINE_PLATFORM}"
+        COMMAND ${CMAKE_COMMAND} -E copy "$<TARGET_FILE:astatine_opengl32>" "${ASTATINE_OUTPUT_DIR}/${ASTATINE_PLATFORM}/"
+        VERBATIM
+    )
 endif ()
 
 set(ASTATINE_PLATFORM "${ASTATINE_OS}-${ASTATINE_ARCH}")
