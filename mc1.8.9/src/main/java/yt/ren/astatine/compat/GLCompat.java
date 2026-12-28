@@ -26,23 +26,33 @@ import yt.ren.astatine.shaderpack.WorldDraws;
 public final class GLCompat {
 	private static final int STRIDE = 28;
 
-	// Bounded trace for the generic vertex path (D:/Temp/astatine-gltrace.log); 500 lines at most.
-	private static final StringBuilder GL_TRACE = new StringBuilder();
-	private static int glTraceLines;
-	private static boolean glTraceCleared;
+	// Rolling trace of the last 500 lines of the generic vertex path (D:/Temp/astatine-gltrace.log).
+	private static final java.util.ArrayList<String> GL_TRACE = new java.util.ArrayList<>();
+	private static long glTraceFlushed;
+	private static boolean glTraceHooked;
+	private static int lastScissorX, lastScissorY, lastScissorW = -1, lastScissorH;
 
 	private static synchronized void glTrace(String line) {
 		try {
-			if (!glTraceCleared) {
-				glTraceCleared = true;
-				java.nio.file.Files.writeString(java.nio.file.Paths.get("D:/Temp/astatine-gltrace.log"), "");
+			if (!glTraceHooked) {
+				glTraceHooked = true;
+				Runtime.getRuntime().addShutdownHook(new Thread(GLCompat::flushTrace, "astatine-gl-trace"));
+				flushTrace();
 			}
-			if (glTraceLines >= 500) return;
-			glTraceLines++;
-			GL_TRACE.setLength(0);
-			GL_TRACE.append(line).append('\n');
-			java.nio.file.Files.writeString(java.nio.file.Paths.get("D:/Temp/astatine-gltrace.log"), GL_TRACE.toString(),
-					java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
+			if (GL_TRACE.size() >= 500) GL_TRACE.remove(0);
+			GL_TRACE.add(line);
+			long now = System.currentTimeMillis();
+			if (now - glTraceFlushed > 1000) flushTrace();
+		} catch (Throwable ignored) {
+		}
+	}
+
+	private static synchronized void flushTrace() {
+		try {
+			glTraceFlushed = System.currentTimeMillis();
+			StringBuilder out = new StringBuilder(GL_TRACE.size() * 200);
+			for (String line : GL_TRACE) out.append(line).append('\n');
+			java.nio.file.Files.writeString(java.nio.file.Paths.get("D:/Temp/astatine-gltrace.log"), out.toString());
 		} catch (Throwable ignored) {
 		}
 	}
@@ -52,11 +62,22 @@ public final class GLCompat {
 
 	// ---- capabilities and fixed state ----
 
+	private static final Map<Integer, Boolean> TRACE_CAPS = new HashMap<>();
+
+	private static void traceCap(int capability, boolean on) {
+		if (capability != 0x0BE2 && capability != 0x0B71 && capability != 0x0C11 && capability != 0x0B90
+				&& capability != 0x0B44 && capability != 0x0BC0) return;
+		Boolean was = TRACE_CAPS.put(capability, on);
+		if (was == null || was != on) glTrace("cap " + capability + "=" + on);
+	}
+
 	public static void glEnable(int capability) {
+		traceCap(capability, true);
 		GL.enable(capability);
 	}
 
 	public static void glDisable(int capability) {
+		traceCap(capability, false);
 		GL.disable(capability);
 	}
 
@@ -109,6 +130,13 @@ public final class GLCompat {
 	}
 
 	public static void glScissor(int x, int y, int width, int height) {
+		if (x != lastScissorX || y != lastScissorY || width != lastScissorW || height != lastScissorH) {
+			lastScissorX = x;
+			lastScissorY = y;
+			lastScissorW = width;
+			lastScissorH = height;
+			glTrace("scissor " + x + "," + y + "," + width + "," + height);
+		}
 		GL.scissor(x, y, width, height);
 	}
 
@@ -1152,7 +1180,7 @@ public final class GLCompat {
 	}
 
 	private static void traceSub(String kind, String order, int target, long offset, ByteBuffer copy) {
-		if (copy == null || glTraceLines >= 500) return;
+		if (copy == null) return;
 		ByteBuffer d = copy.duplicate();
 		byte[] b = new byte[Math.min(24, d.remaining())];
 		d.get(b);
@@ -1469,6 +1497,10 @@ public final class GLCompat {
 	}
 
 	public static void glUseProgram(int program) {
+		if (program != currentProgram) {
+			CustomProgram bound = CUSTOM_PROGRAMS.get(program);
+			glTrace("useProgram " + program + " custom=" + (bound != null ? bound.id : 0));
+		}
 		currentProgram = program;
 		CustomProgram custom = CUSTOM_PROGRAMS.get(program);
 		currentCustom = custom;
@@ -2009,7 +2041,7 @@ public final class GLCompat {
 				extras[at + 3] = attrib[3];
 			}
 		}
-		if (glTraceLines < 500) {
+		{
 			StringBuilder t = new StringBuilder();
 			t.append("draw prog=").append(custom.id).append(" mode=").append(mode).append(" first=").append(first)
 					.append(" count=").append(count).append(" drawn=").append(drawn).append(" indexed=").append(indices != null)
@@ -2025,13 +2057,11 @@ public final class GLCompat {
 			appendAttribTrace(t, vao, uvLoc);
 			for (int e = 0; e < extraCount; e++) appendAttribTrace(t, vao, extraLoc[e]);
 			if (drawn > 0) {
-				ByteBuffer v0 = drawVertices.duplicate();
-				v0.position(0);
-				t.append(" v0=(").append(fmt(v0.getFloat(0))).append(',').append(fmt(v0.getFloat(4))).append(',')
-						.append(fmt(v0.getFloat(8))).append(") uv=(").append(fmt(v0.getFloat(12))).append(',')
-						.append(fmt(v0.getFloat(16))).append(") rgba=(")
-						.append(v0.get(20) & 0xFF).append(',').append(v0.get(21) & 0xFF).append(',')
-						.append(v0.get(22) & 0xFF).append(',').append(v0.get(23) & 0xFF).append(')');
+				t.append(" v0=(").append(fmt(drawVertices.getFloat(0))).append(',').append(fmt(drawVertices.getFloat(4))).append(',')
+						.append(fmt(drawVertices.getFloat(8))).append(") uv=(").append(fmt(drawVertices.getFloat(12))).append(',')
+						.append(fmt(drawVertices.getFloat(16))).append(") rgba=(")
+						.append(drawVertices.get(20) & 0xFF).append(',').append(drawVertices.get(21) & 0xFF).append(',')
+						.append(drawVertices.get(22) & 0xFF).append(',').append(drawVertices.get(23) & 0xFF).append(')');
 				if (extraCount > 0) {
 					t.append(" extras0=");
 					for (int k = 0; k < extraCount * 4; k++) {
@@ -2041,6 +2071,7 @@ public final class GLCompat {
 				}
 			}
 			appendUniformMatrix(t, custom, "u_Projection");
+			appendUniformMatrix(t, custom, "u_View");
 			appendUniformMatrix(t, custom, "u_Model");
 			glTrace(t.toString());
 		}
