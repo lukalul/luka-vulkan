@@ -41,6 +41,7 @@ public final class CompatMapping {
 	private static final Map<String, Map<String, String[]>> intMembers = new HashMap<>();
 	// fallback when a call site names a subclass that does not declare the member (inherited from a superclass)
 	private static final Map<String, String[]> intMembersGlobal = new HashMap<>();
+	private static final Map<String, String[]> hierarchyCache = new HashMap<>();
 	private static final Map<String, String> offMembersGlobal = new HashMap<>();
 	private static final Map<String, String> namedMembersGlobal = new HashMap<>();
 	private static final Map<String, String> srgMembersGlobal = new HashMap<>();
@@ -123,6 +124,26 @@ public final class CompatMapping {
 		return int2off.containsKey(internal) || int2named.containsKey(internal);
 	}
 
+	/** Direct supertypes of a runtime class, read from the class resource (never loads the class). */
+	private static String[] hierarchyEdges(String internal) {
+		String[] cached = hierarchyCache.get(internal);
+		if (cached != null) return cached;
+		String[] edges = new String[]{null};
+		try (InputStream in = runtimeLoader != null ? runtimeLoader.getResourceAsStream(internal + ".class") : null) {
+			if (in != null) {
+				org.objectweb.asm.ClassReader reader = new org.objectweb.asm.ClassReader(in);
+				String sup = reader.getSuperName();
+				String[] itfs = reader.getInterfaces();
+				edges = new String[1 + (itfs == null ? 0 : itfs.length)];
+				edges[0] = sup;
+				if (itfs != null) System.arraycopy(itfs, 0, edges, 1, itfs.length);
+			}
+		} catch (Throwable ignored) {
+		}
+		hierarchyCache.put(internal, edges);
+		return edges;
+	}
+
 	public static String legacyFromRuntime(String internal, String legacy) {
 		return internal;
 	}
@@ -168,9 +189,21 @@ public final class CompatMapping {
 	// ---- class hierarchy ----
 
 	public static List<String> runtimeChain(String intermediarName) {
-		// no Class.forName here: this runs inside the JVMTI class-file hook, where loading classes can deadlock
-		List<String> chain = new ArrayList<>(1);
-		if (intermediarName != null) chain.add(intermediarName);
+		// no Class.forName here: this runs inside the JVMTI class-file hook, where loading classes can deadlock.
+		// Walk the supertype graph from the class file itself so inherited members resolve on the class that declares them.
+		List<String> chain = new ArrayList<>(4);
+		if (intermediarName == null) return chain;
+		Set<String> seen = new HashSet<>();
+		ArrayDeque<String> todo = new ArrayDeque<>();
+		todo.add(intermediarName);
+		while (!todo.isEmpty() && chain.size() < 64) {
+			String c = todo.poll();
+			if (c == null || !seen.add(c)) continue;
+			chain.add(c);
+			for (String parent : hierarchyEdges(c)) {
+				if (parent != null && !seen.contains(parent)) todo.add(parent);
+			}
+		}
 		return chain;
 	}
 
