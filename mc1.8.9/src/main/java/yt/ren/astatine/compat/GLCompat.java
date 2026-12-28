@@ -27,6 +27,7 @@ public final class GLCompat {
 	private static final int STRIDE = 28;
 
 	// Rolling trace of the last 500 lines of the generic vertex path (D:/Temp/astatine-gltrace.log).
+	private static final int GL_TRACE_MAX = 1200;
 	private static final java.util.ArrayList<String> GL_TRACE = new java.util.ArrayList<>();
 	private static long glTraceFlushed;
 	private static boolean glTraceHooked;
@@ -39,7 +40,7 @@ public final class GLCompat {
 				Runtime.getRuntime().addShutdownHook(new Thread(GLCompat::flushTrace, "astatine-gl-trace"));
 				flushTrace();
 			}
-			if (GL_TRACE.size() >= 500) GL_TRACE.remove(0);
+			if (GL_TRACE.size() >= GL_TRACE_MAX) GL_TRACE.remove(0);
 			GL_TRACE.add(line);
 			long now = System.currentTimeMillis();
 			if (now - glTraceFlushed > 1000) flushTrace();
@@ -1522,7 +1523,11 @@ public final class GLCompat {
 	public static int glGetUniformLocation(int program, CharSequence name) {
 		String text = name.toString();
 		CustomProgram custom = CUSTOM_PROGRAMS.get(program);
-		if (custom != null) return custom.location(text);
+		if (custom != null) {
+			int slot = custom.location(text);
+			glTrace("getUni prog=" + program + " native=" + custom.id + " name=" + text + " slot=" + slot);
+			return slot;
+		}
 		if (text.equals("weight") || text.equals("resolution")) return LOCATION_FIRST;
 		return LOCATION_SAMPLER;
 	}
@@ -1612,6 +1617,14 @@ public final class GLCompat {
 		if (currentCustom == null) return;
 		float[] copy = new float[values.remaining()];
 		values.duplicate().get(copy);
+		if (size == 4 && copy.length >= 16) {
+			int t = transpose ? 1 : 0;
+			float tx = transpose ? copy[3] : copy[12];
+			float ty = transpose ? copy[7] : copy[13];
+			glTrace("mat loc=" + location + " tr=" + t + " n=" + copy.length + " sx=" + fmt(copy[0]) + " sy="
+					+ fmt(copy[5]) + " tx=" + fmt(tx) + " ty=" + fmt(ty) + " u=" + fmt(copy[12]) + " v=" + fmt(copy[13])
+					+ " w=" + fmt(copy[15]));
+		}
 		currentCustom.setMatrices(location, size, transpose, copy, copy.length / (size * size));
 		uniformsChanged();
 	}
@@ -1823,10 +1836,23 @@ public final class GLCompat {
 		drawGeneric(mode, first, count, null);
 	}
 
+	private static void traceIndices(String kind, int mode, int count, int type, Object where, int[] indices) {
+		StringBuilder t = new StringBuilder("elem[").append(kind).append("] mode=").append(mode).append(" count=").append(count)
+				.append(" type=").append(type).append(" where=").append(where).append(" i0=");
+		if (indices != null) {
+			for (int i = 0; i < Math.min(8, indices.length); i++) {
+				if (i > 0) t.append(',');
+				t.append(indices[i]);
+			}
+		}
+		glTrace(t.toString());
+	}
+
 	public static void glDrawElements(int mode, int count, int type, long offset) {
 		byte[] elements = VBO_BUFFERS.get(boundElementBuffer);
 		if (elements == null) return;
 		int[] indices = readIndices(elements, (int) offset, count, type);
+		traceIndices("long", mode, count, type, "buf=" + boundElementBuffer + " off=" + offset + " cap=" + elements.length, indices);
 		if (indices != null) drawGeneric(mode, 0, count, indices);
 	}
 
@@ -1836,6 +1862,7 @@ public final class GLCompat {
 		byte[] bytes = new byte[data.remaining()];
 		data.get(bytes);
 		int[] order = readIndices(bytes, 0, count, type);
+		traceIndices("bytebuffer", mode, count, type, "bytes=" + bytes.length, order);
 		if (order != null) drawGeneric(mode, 0, count, order);
 	}
 
