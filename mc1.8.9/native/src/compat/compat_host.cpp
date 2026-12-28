@@ -56,6 +56,10 @@ namespace {
     typedef jint (JNICALL *GetEnvFunction)(JavaVM *, void **, jint);
     GetEnvFunction g_origVmGetEnv = nullptr;
 
+    jclass g_glBridge = nullptr;
+    wchar_t g_proxyPath[1024]{};
+    bool g_proxyTried = false;
+
     // ---- Java upcalls ----
 
     std::string readString(JNIEnv *env, jstring value) {
@@ -363,6 +367,62 @@ namespace {
         logLine("JavaVM GetEnv hook installed");
     }
 
+    // If the real opengl32 was already loaded before our proxy, GetModuleHandle("opengl32") keeps returning it.
+    // Point that module's wglGetProcAddress export at the proxy's own so overlays resolve the host's entry points.
+    void pointSystemWglAtProxy(HMODULE systemGl, HMODULE proxy) {
+        if (!systemGl || systemGl == proxy) return;
+        auto *base = reinterpret_cast<unsigned char *>(systemGl);
+        auto *dos = reinterpret_cast<IMAGE_DOS_HEADER *>(base);
+        if (dos->e_magic != IMAGE_DOS_SIGNATURE) return;
+        auto *nt = reinterpret_cast<IMAGE_NT_HEADERS *>(base + dos->e_lfanew);
+        if (nt->Signature != IMAGE_NT_SIGNATURE) return;
+        IMAGE_DATA_DIRECTORY dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT];
+        if (!dir.VirtualAddress || !dir.Size) return;
+        auto *exports = reinterpret_cast<IMAGE_EXPORT_DIRECTORY *>(base + dir.VirtualAddress);
+        auto *names = reinterpret_cast<DWORD *>(base + exports->AddressOfNames);
+        auto *functions = reinterpret_cast<DWORD *>(base + exports->AddressOfFunctions);
+        auto *ordinals = reinterpret_cast<WORD *>(base + exports->AddressOfNameOrdinals);
+        void *ours = GetProcAddress(proxy, "wglGetProcAddress");
+        if (!ours) return;
+        intptr_t delta = reinterpret_cast<unsigned char *>(ours) - base;
+        if (delta <= 0 || delta > 0xFFFFFFFFll) return;
+        for (DWORD i = 0; i < exports->NumberOfNames; i++) {
+            const char *name = reinterpret_cast<const char *>(base + names[i]);
+            if (std::strcmp(name, "wglGetProcAddress") != 0) continue;
+            DWORD index = ordinals[i];
+            DWORD old = 0;
+            if (VirtualProtect(&functions[index], sizeof(DWORD), PAGE_READWRITE, &old)) {
+                functions[index] = static_cast<DWORD>(delta);
+                VirtualProtect(&functions[index], sizeof(DWORD), old, &old);
+                logLine("system opengl32 wglGetProcAddress redirected to proxy");
+            }
+            return;
+        }
+    }
+
+    void loadGlProxy(JavaVM *vm) {
+        if (g_proxyTried || !g_glBridge || !g_proxyPath[0]) return;
+        g_proxyTried = true;
+        JNIEnv *env = nullptr;
+        jint result = g_origVmGetEnv ? g_origVmGetEnv(vm, (void **) &env, JNI_VERSION_1_8) : JNI_EDETACHED;
+        if (result != JNI_OK || !env) {
+            if (vm->AttachCurrentThreadAsDaemon((void **) &env, nullptr) != JNI_OK || !env) {
+                logLine("opengl32 proxy attach failed: %d", (int) result);
+                return;
+            }
+        }
+        HMODULE existing = GetModuleHandleW(L"opengl32.dll");
+        HMODULE proxy = LoadLibraryW(g_proxyPath);
+        if (proxy) {
+            auto attach = (void (*)(JavaVM *, JNIEnv *, jclass)) GetProcAddress(proxy, "astatineGlAttach");
+            if (attach) attach(vm, env, g_glBridge);
+            pointSystemWglAtProxy(existing, proxy);
+            logLine("opengl32 proxy loaded %p", proxy);
+        } else {
+            logLine("opengl32 proxy LoadLibrary failed: %lu (%ls)", GetLastError(), g_proxyPath);
+        }
+    }
+
     bool installPreEnv(JavaVM *vm) {
         jvmtiEnv *jvmti = nullptr;
         jint err = vm->GetEnv((void **) &jvmti, JVMTI_VERSION_1_2);
@@ -405,21 +465,13 @@ extern "C" JNIEXPORT void JNICALL Java_yt_ren_astatine_compat_host_NativeCompat_
     }
     jclass glBridge = env->FindClass("yt/ren/astatine/compat/host/GlBridge");
     if (glBridge) {
-        wchar_t path[1024];
+        g_glBridge = (jclass) env->NewGlobalRef(glBridge);
         HMODULE self = nullptr;
         GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                            (LPCWSTR) &Java_yt_ren_astatine_compat_host_NativeCompat_install, &self);
-        if (self && GetModuleFileNameW(self, path, 1024)) {
-            wchar_t *slash = wcsrchr(path, L'\\');
-            if (slash) { wcscpy_s(slash + 1, (sizeof(path) / sizeof(path[0])) - (slash + 1 - path), L"opengl32.dll"); }
-            HMODULE proxy = LoadLibraryW(path);
-            if (proxy) {
-                auto attach = (void (*)(JavaVM *, JNIEnv *, jclass)) GetProcAddress(proxy, "astatineGlAttach");
-                if (attach) attach(g_vm, env, glBridge);
-                logLine("opengl32 proxy loaded %p", proxy);
-            } else {
-                logLine("opengl32 proxy LoadLibrary failed: %lu (%ls)", GetLastError(), path);
-            }
+        if (self && GetModuleFileNameW(self, g_proxyPath, 1024)) {
+            wchar_t *slash = wcsrchr(g_proxyPath, L'\\');
+            if (slash) { wcscpy_s(slash + 1, (sizeof(g_proxyPath) / sizeof(g_proxyPath[0])) - (slash + 1 - g_proxyPath), L"opengl32.dll"); }
         }
         env->DeleteLocalRef(glBridge);
     } else {
@@ -430,4 +482,8 @@ extern "C" JNIEXPORT void JNICALL Java_yt_ren_astatine_compat_host_NativeCompat_
     installJniFallback(env);
     installPostEnvHook(g_vm);
     logLine("host native install done");
+}
+
+extern "C" void astatineLoadProxyFromRenderer() {
+    if (g_vm) loadGlProxy(g_vm);
 }
