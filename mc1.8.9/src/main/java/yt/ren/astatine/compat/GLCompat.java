@@ -36,7 +36,8 @@ public final class GLCompat {
 	private static synchronized void glTrace(String line) {
 		try {
 			if (!(line.startsWith("draw ") || line.startsWith("mat ") || line.startsWith("elem[")
-					|| line.startsWith("getUni") || line.startsWith("link "))) return;
+					|| line.startsWith("getUni") || line.startsWith("link ") || line.startsWith("viewport ")
+					|| line.startsWith("fbo ") || line.startsWith("scissor ") || line.startsWith("clear "))) return;
 			if (!glTraceHooked) {
 				glTraceHooked = true;
 				Runtime.getRuntime().addShutdownHook(new Thread(GLCompat::flushTrace, "astatine-gl-trace"));
@@ -128,7 +129,16 @@ public final class GLCompat {
 		GL.shadeModel(mode);
 	}
 
+	private static int lastViewportX, lastViewportY, lastViewportW = -1, lastViewportH;
+
 	public static void glViewport(int x, int y, int width, int height) {
+		if (x != lastViewportX || y != lastViewportY || width != lastViewportW || height != lastViewportH) {
+			lastViewportX = x;
+			lastViewportY = y;
+			lastViewportW = width;
+			lastViewportH = height;
+			glTrace("viewport " + x + "," + y + "," + width + "," + height);
+		}
 		GL.viewport(x, y, width, height);
 	}
 
@@ -147,7 +157,10 @@ public final class GLCompat {
 		GL.lineWidth(width);
 	}
 
+	private static int lastFboTarget = -1, lastFboId = -1;
+
 	public static void glClear(int mask) {
+		glTrace("clear mask=" + mask);
 		GL.clear(mask);
 	}
 
@@ -839,6 +852,11 @@ public final class GLCompat {
 	private static final int READ_FRAMEBUFFER = 0x8CA8, DRAW_FRAMEBUFFER = 0x8CA9;
 
 	public static void glBindFramebuffer(int target, int id) {
+		if (target != lastFboTarget || id != lastFboId) {
+			lastFboTarget = target;
+			lastFboId = id;
+			glTrace("fbo target=" + target + " id=" + id);
+		}
 		materialize(boundFbo);
 		materialize(readFbo);
 		Fbo fbo = id == 0 ? null : FRAMEBUFFERS.get(id);
