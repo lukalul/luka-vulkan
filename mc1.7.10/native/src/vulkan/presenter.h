@@ -49,6 +49,13 @@ namespace at {
             return acquire(available);
         }
 
+        // luka: set per frame by the renderer. The fence of the frame before: signalled = the GPU has nothing left to do
+        VkFence previousFrame = VK_NULL_HANDLE;
+        // the screen was seen holding images back (Renderer::SCREEN_HELD_NANOS): defer whenever the GPU is idle too
+        bool screenHolds = false;
+        // how long this frame waited for a window image while the GPU was idle, so for the screen alone
+        u64 screenWait = 0;
+
         virtual void sync(SubmitSync &sync, VkCommandBuffer commands, u32 index, bool first, bool presenting) = 0;
 
         virtual bool present(u32 index) = 0;

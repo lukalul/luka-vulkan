@@ -117,10 +117,14 @@ namespace at {
         for (int attempt = 0; attempt < 2; attempt++) {
             if (!valid && !recreate()) return false;
             bool notReady = false;
+            presenter.previousFrame = previousFrame;
+            presenter.screenHolds = screenHolds;
+            presenter.screenWait = 0;
             int index = flags::get(flags::PRESENT_DEFER)
                             ? presenter.acquireOrDefer(acquireSemaphore, mayDefer, notReady)
                             : presenter.acquire(acquireSemaphore);
             if (notReady) notReadyFrames++;
+            screenWait = std::max(screenWait, presenter.screenWait);
             if (index == Presenter::NOT_READY) {
                 deferred = true;
                 return false;

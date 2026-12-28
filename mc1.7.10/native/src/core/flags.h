@@ -26,6 +26,8 @@ namespace at::flags {
         WHOLE_SHEETS,     // ASTATINE_WHOLE_SHEETS: 1 = a big picture filled in small pieces is put together first and sent whole (default), 2 = and later pieces are collected too (always so on Qualcomm)
         LATENCY,          // ASTATINE_LATENCY, what low latency waits for before input is read: 1 = the frame two back (default), 0 = everything, 2 = nothing (to compare)
         LATENCY_TRACE,    // diagnostic: 1 = print the time from a frame's start to the card being done with it (needs low latency on)
+        SCREEN_HOLD,      // ASTATINE_SCREEN_HOLD: 1 = no waiting for a screen that takes images only at its refresh (default), 0 = wait (to compare)
+        SCREEN_US,        // rig test: act like a screen that gives images back every N us (0 = off)
         COUNT
     };
 

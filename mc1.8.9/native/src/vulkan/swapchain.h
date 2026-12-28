@@ -46,5 +46,10 @@ namespace at {
         VkFence acquireFence = VK_NULL_HANDLE;
         int held = -1;
         bool fifo = true;
+        u64 shownAt = 0; // for screenReady
+
+        [[nodiscard]] bool gpuIdle() const;
+
+        [[nodiscard]] bool screenReady() const;
     };
 } // namespace at

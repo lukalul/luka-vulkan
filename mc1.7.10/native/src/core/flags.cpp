@@ -7,7 +7,7 @@
 
 namespace at::flags {
     namespace {
-        const char *const NAMES[COUNT] = {"RASTER_CULL", "RASTER_BUDGET_US", "SPLIT", "DIRECT", "NEAR_FIRST", "PRESENT_EVERY", "PRESENT_DEFER", "FAIL_PICTURES", "FAIL_TERRAIN", "FAIL_SCALE", "CIRCLE", "PRESENT_GAP_US", "GROUP_LIGHT", "WHOLE_SHEETS", "LATENCY", "LATENCY_TRACE"};
+        const char *const NAMES[COUNT] = {"RASTER_CULL", "RASTER_BUDGET_US", "SPLIT", "DIRECT", "NEAR_FIRST", "PRESENT_EVERY", "PRESENT_DEFER", "FAIL_PICTURES", "FAIL_TERRAIN", "FAIL_SCALE", "CIRCLE", "PRESENT_GAP_US", "GROUP_LIGHT", "WHOLE_SHEETS", "LATENCY", "LATENCY_TRACE", "SCREEN_HOLD", "SCREEN_US"};
 
         int initial(Id id) {
             auto env = [](const char *name) -> const char * { return std::getenv(name); };
@@ -68,6 +68,14 @@ namespace at::flags {
                 case GROUP_LIGHT: {
                     const char *v = env("ASTATINE_GROUP_LIGHT");
                     return v && (std::strcmp(v, "0") == 0 || std::strcmp(v, "off") == 0) ? 0 : 1;
+                }
+                case SCREEN_HOLD: {
+                    const char *v = env("ASTATINE_SCREEN_HOLD");
+                    return v && (std::strcmp(v, "0") == 0 || std::strcmp(v, "off") == 0) ? 0 : 1;
+                }
+                case SCREEN_US: {
+                    const char *v = env("ASTATINE_SCREEN_US");
+                    return v ? std::max(0, std::atoi(v)) : 0;
                 }
                 case WHOLE_SHEETS: {
                     const char *v = env("ASTATINE_WHOLE_SHEETS");

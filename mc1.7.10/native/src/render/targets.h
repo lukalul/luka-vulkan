@@ -121,6 +121,11 @@ namespace at {
         VkSemaphore acquireSemaphore = VK_NULL_HANDLE;
         // luka: whether a frame whose window image is not free yet may go unshown (set per frame by the renderer)
         bool mayDefer = false;
+        // luka: the fence of the frame before, and whether the screen holds images back (Presenter::screenHolds)
+        VkFence previousFrame = VK_NULL_HANDLE;
+        bool screenHolds = false;
+        // the longest wait for the screen alone since the renderer last looked (it clears it)
+        u64 screenWait = 0;
         // frames whose window image was not free yet when asked for (the renderer reads and clears it)
         u32 notReadyFrames = 0;
         // luka: the last frame was shown less than PRESENT_GAP_US ago: this one is drawn but not shown (set per frame)

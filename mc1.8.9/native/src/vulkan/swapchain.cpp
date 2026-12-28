@@ -1,9 +1,12 @@
 #include "vulkan/swapchain.h"
 
 #include <cstdlib>
+#include <thread>
 
 #include "core/error.h"
+#include "core/flags.h"
 #include "core/log.h"
+#include "core/prof.h"
 #include "vulkan/device.h"
 #include "vulkan/frame.h"
 
@@ -91,6 +94,10 @@ namespace at {
         uint32_t count = 0;
         check(vkGetSwapchainImagesKHR(device.handle, handle, &count, nullptr), "vkGetSwapchainImagesKHR");
         images.resize(count);
+        log::info("Window: %u images, present mode %s", count,
+                  info.presentMode == VK_PRESENT_MODE_IMMEDIATE_KHR ? "immediate"
+                  : info.presentMode == VK_PRESENT_MODE_MAILBOX_KHR ? "mailbox"
+                  : fifo ? "fifo" : "other");
         check(vkGetSwapchainImagesKHR(device.handle, handle, &count, images.data()), "vkGetSwapchainImagesKHR");
         views.resize(count);
         renderFinished.resize(count);
@@ -130,6 +137,16 @@ namespace at {
         throw VulkanError(result, "vkAcquireNextImageKHR");
     }
 
+    bool Swapchain::gpuIdle() const {
+        return previousFrame && vkGetFenceStatus(device.handle, previousFrame) == VK_SUCCESS;
+    }
+
+    // luka test switch SCREEN_US
+    bool Swapchain::screenReady() const {
+        const u64 every = static_cast<u64>(flags::get(flags::SCREEN_US)) * 1000ull;
+        return !every || prof::now() - shownAt >= every;
+    }
+
     /*
      * luka: ~4-7k FPS on Windows, ~10x that on Linux. On Windows (NVIDIA, a window, IMMEDIATE)
      * the screen gives a window image back ~190 us after it was shown, and every frame's copy into the window waited
@@ -143,29 +160,62 @@ namespace at {
      */
     int Swapchain::acquireOrDefer(VkSemaphore semaphore, bool mayDefer, bool &notReady) {
         notReady = false;
+        screenWait = 0;
         if (fifo && held < 0) return acquire(semaphore);
-        if (held < 0) {
+        // Some screens (flip-model windows without tearing, drivers set to do the same) take a new image only at their
+        // refresh, so images come back at a multiple of it: 800 a second at 400 Hz. Waiting for them made that the
+        // frame rate, and because such a frame is no longer "fast", mayDefer never came on again. So a wait that goes on while
+        // the GPU has nothing to do is counted (screenWait), and once it is known (screenHolds) such frames go unshown.
+        const u64 limit = gpuWaitLimitNanos();
+        u64 started = 0, idleSince = 0;
+        const auto defer = [&] { return mayDefer || (screenHolds && gpuIdle()); };
+        const auto waiting = [&] {
+            const u64 now = prof::now();
+            if (!started) started = now;
+            if (!idleSince && gpuIdle()) idleSince = now;
+            return now - started;
+        };
+        while (held < 0) {
             uint32_t index = 0;
-            const u64 limit = gpuWaitLimitNanos();
-            VkResult result = vkAcquireNextImageKHR(device.handle, handle, limit ? limit : ~0ull, VK_NULL_HANDLE,
-                                                    acquireFence, &index);
+            const u64 slice = started ? 100'000ull : 0ull;
+            VkResult result = vkAcquireNextImageKHR(device.handle, handle, slice, VK_NULL_HANDLE, acquireFence, &index);
             if (result == VK_TIMEOUT || result == VK_NOT_READY) {
-                log::error("No window image became free within %llu ms (vkAcquireNextImageKHR); recreating the swapchain",
-                           static_cast<unsigned long long>(limit / 1000000ull));
-                return -1;
+                notReady = true;
+                if (defer()) return NOT_READY;
+                const u64 waited = waiting();
+                if (limit && waited >= limit) {
+                    log::error("No window image became free within %llu ms (vkAcquireNextImageKHR); recreating the swapchain",
+                               static_cast<unsigned long long>(limit / 1000000ull));
+                    return -1;
+                }
+                continue;
             }
             if (result == VK_ERROR_OUT_OF_DATE_KHR) return -1;
             if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR) throw VulkanError(result, "vkAcquireNextImageKHR");
             held = static_cast<int>(index);
         }
         VkResult status = vkGetFenceStatus(device.handle, acquireFence);
-        if (status == VK_NOT_READY) {
+        if (status != VK_SUCCESS && status != VK_NOT_READY) check(status, "vkGetFenceStatus");
+        if (status == VK_NOT_READY || !screenReady()) {
             notReady = true;
-            if (mayDefer) return NOT_READY;
+            if (defer()) return NOT_READY;
+            waiting();
+            if (!idleSince && previousFrame) {
+                // whichever comes first: the GPU done with the frame before, or the image
+                VkFence either[2] = {acquireFence, previousFrame};
+                vkWaitForFences(device.handle, 2, either, VK_FALSE, 1'000'000'000ull);
+                waiting();
+            }
+            // the GPU is done now and the image is still not here: the screen has it
+            if (screenHolds && idleSince && (vkGetFenceStatus(device.handle, acquireFence) == VK_NOT_READY || !screenReady())) return NOT_READY;
             waitFence(device, acquireFence, "a window image");
-        } else if (status != VK_SUCCESS) {
-            check(status, "vkGetFenceStatus");
+            while (!screenReady()) {
+                waiting();
+                if (screenHolds && idleSince) return NOT_READY;
+                std::this_thread::yield();
+            }
         }
+        if (idleSince) screenWait = prof::now() - idleSince;
         check(vkResetFences(device.handle, 1, &acquireFence), "vkResetFences");
         available = VK_NULL_HANDLE; // the image is free already: the frame has nothing to wait for
         int index = held;
@@ -203,6 +253,7 @@ namespace at {
         info.pSwapchains = &handle;
         info.pImageIndices = &index;
         VkResult result = vkQueuePresentKHR(device.queue, &info);
+        if (flags::get(flags::SCREEN_US)) shownAt = prof::now();
         if (result == VK_SUCCESS) return true;
         if (result == VK_SUBOPTIMAL_KHR || result == VK_ERROR_OUT_OF_DATE_KHR) return false;
         throw VulkanError(result, "vkQueuePresentKHR");
@@ -243,7 +294,8 @@ namespace at {
         vkGetPhysicalDeviceSurfacePresentModesKHR(device.physical, surface, &count, nullptr);
         std::vector<VkPresentModeKHR> modes(count);
         vkGetPhysicalDeviceSurfacePresentModesKHR(device.physical, surface, &count, modes.data());
-        for (VkPresentModeKHR preferred: {VK_PRESENT_MODE_IMMEDIATE_KHR, VK_PRESENT_MODE_MAILBOX_KHR}) {
+        for (VkPresentModeKHR preferred: {std::getenv("ASTATINE_FORCE_MAILBOX") ? VK_PRESENT_MODE_MAILBOX_KHR : VK_PRESENT_MODE_IMMEDIATE_KHR,
+                                           VK_PRESENT_MODE_MAILBOX_KHR}) {
             for (VkPresentModeKHR mode: modes) {
                 if (mode == preferred) return preferred;
             }

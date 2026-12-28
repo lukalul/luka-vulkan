@@ -318,7 +318,7 @@ namespace at {
         void holdSurfaceClear();
         void restoreSurfaceClear();
         void switchTarget(DrawTarget *next);
-        void updateDirect();
+        void updateDirect(bool shown);
         void directResolve();
         void directCopyBack();
 
@@ -584,6 +584,16 @@ namespace at {
         static constexpr u64 MAX_UNSHOWN_NANOS = 2'000'000;
         // luka: whether PRESENT_GAP_US applies now: frames faster than the gap, outside VSync and replay rendering
         [[nodiscard]] bool presentGapActive() const;
+        // luka: a wait for the screen alone (GPU idle) longer than this means it takes images only at its refresh:
+        // frames in between go unshown instead of waiting, for SCREEN_HOLD_FRAMES frames, then it is looked at again
+        static constexpr u64 SCREEN_HELD_NANOS = 300'000;
+        static constexpr u32 SCREEN_HOLD_FRAMES = 1000;
+        // and never once nothing was shown for this long (longer than a 60 Hz screen's refresh)
+        static constexpr u64 SCREEN_UNSHOWN_NANOS = 40'000'000;
+        static constexpr u32 SCREEN_WAITS = 4; // so many shown frames in a row, not one stray wait
+        u32 screenWaits = 0;
+        u32 screenHold = 0;
+        bool screenHoldLogged = false;
         u64 lastShown = 0;
         u64 lastFrameEnd = 0;
         u64 frameNanos = 0;

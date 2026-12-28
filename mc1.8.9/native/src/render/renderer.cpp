@@ -435,7 +435,7 @@ namespace at {
                !replayRendering.load(std::memory_order_relaxed);
     }
 
-    void Renderer::updateDirect() {
+    void Renderer::updateDirect(bool shown) {
         Framebuffer *next = directNext;
         directNext = nullptr;
         // More than one full-window copy in a frame means the pictures are layered: keep copying then
@@ -443,6 +443,22 @@ namespace at {
         frameBlits = 0;
         // luka: the screen is not giving window images back as fast as frames come: copy instead of drawing straight
         // into the window for a while, so frames can go unshown (SurfaceTarget::mayDefer) without losing their world
+        // the same for a screen that takes images only at its refresh, whatever the frame time (Swapchain::acquireOrDefer)
+        if (screenHold) screenHold--;
+        if (!flags::get(flags::PRESENT_DEFER) || !flags::get(flags::SCREEN_HOLD) || surface->vsyncEnabled()) screenHold = 0;
+        else if (surface->screenWait > SCREEN_HELD_NANOS) screenWaits++;
+        else if (shown) screenWaits = 0;
+        if (screenWaits >= SCREEN_WAITS) {
+            screenWaits = 0;
+            if (!screenHoldLogged) {
+                screenHoldLogged = true;
+                log::info("The screen holds window images back (%.0f us with the GPU idle): frames in between are drawn, not shown",
+                          static_cast<double>(surface->screenWait) / 1000.0);
+            }
+            screenHold = SCREEN_HOLD_FRAMES;
+        }
+        surface->screenWait = 0;
+        if (screenHold) directHold = std::max(directHold, 240u);
         if (surface->notReadyFrames) {
             surface->notReadyFrames = 0;
             if (frameNanos && frameNanos < PRESENT_DEFER_NANOS && flags::get(flags::PRESENT_DEFER))
@@ -1482,7 +1498,7 @@ namespace at {
             firstFramePresented = true;
             crash::print("first frame presented");
         }
-        updateDirect();
+        updateDirect(acquired);
         frameIndex = (frameIndex + 1) % FRAMES;
         const u64 ended = prof::now();
         if (lastFrameEnd) frameNanos = (frameNanos * 7 + (ended - lastFrameEnd)) / 8;
@@ -1660,6 +1676,8 @@ namespace at {
         // never while drawing straight into the window: the world would already be in the image that is not shown
         surface->mayDefer = frameNanos && frameNanos < PRESENT_DEFER_NANOS && !direct &&
                             prof::now() - lastShown < MAX_UNSHOWN_NANOS;
+        surface->previousFrame = frames[(frameIndex + FRAMES - 1) % FRAMES]->fence;
+        surface->screenHolds = screenHold && !direct && prof::now() - lastShown < SCREEN_UNSHOWN_NANOS;
         // luka: at most one shown frame per PRESENT_GAP_US while frames are fast (see core/flags.cpp)
         surface->paceHold = surface->mayDefer && presentGapActive() &&
                             prof::now() - lastShown < static_cast<u64>(flags::get(flags::PRESENT_GAP_US)) * 1000ull;
