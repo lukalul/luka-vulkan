@@ -38,6 +38,7 @@ namespace {
 
     JNINativeInterface_ g_orig{};
     bool g_jniPatched = false;
+    bool g_legacyActive = false; // a legacy-name JNI lookup needed the fallback
     JavaVM *g_vm = nullptr;
     jclass g_nativeClass = nullptr;
     jmethodID mResolveClass = nullptr;
@@ -152,6 +153,8 @@ namespace {
         cls = g_orig.FindClass(env, mapped.c_str());
         if (!cls) {
             logLine("FindClass fallback failed: %s -> %s", name, mapped.c_str());
+        } else {
+            g_legacyActive = true;
         }
         return cls;
     }
@@ -167,8 +170,10 @@ namespace {
         env->DeleteLocalRef(d);
         env->DeleteLocalRef(res);
         if (mappedName.empty()) return nullptr;
-        return isStatic ? g_orig.GetStaticMethodID(env, cls, mappedName.c_str(), mappedSig.c_str())
-                        : g_orig.GetMethodID(env, cls, mappedName.c_str(), mappedSig.c_str());
+        jmethodID id = isStatic ? g_orig.GetStaticMethodID(env, cls, mappedName.c_str(), mappedSig.c_str())
+                                : g_orig.GetMethodID(env, cls, mappedName.c_str(), mappedSig.c_str());
+        if (id) g_legacyActive = true;
+        return id;
     }
 
     jfieldID resolveAndLookupField(JNIEnv *env, jclass cls, const char *name, const char *sig, jboolean isStatic) {
@@ -182,8 +187,10 @@ namespace {
         env->DeleteLocalRef(d);
         env->DeleteLocalRef(res);
         if (mappedName.empty()) return nullptr;
-        return isStatic ? g_orig.GetStaticFieldID(env, cls, mappedName.c_str(), mappedSig.c_str())
-                        : g_orig.GetFieldID(env, cls, mappedName.c_str(), mappedSig.c_str());
+        jfieldID id = isStatic ? g_orig.GetStaticFieldID(env, cls, mappedName.c_str(), mappedSig.c_str())
+                               : g_orig.GetFieldID(env, cls, mappedName.c_str(), mappedSig.c_str());
+        if (id) g_legacyActive = true;
+        return id;
     }
 
     jmethodID JNICALL hookedGetMethodID(JNIEnv *env, jclass cls, const char *name, const char *sig) {
@@ -250,6 +257,11 @@ namespace {
     void JNICALL classFileHookPre(jvmtiEnv *jvmti, JNIEnv *env, jclass redefined, jobject loader, const char *name,
                                   jobject pd, jint len, const unsigned char *data, jint *newLen, unsigned char **newData) {
         if (!redefined || !name) return;
+        if (!g_legacyActive) {
+            // Overlay code that resolves classes and members by runtime names works on the runtime bytes directly.
+            t_translated.push_back(0);
+            return;
+        }
         int variant = currentVariant(env);
         jbyteArray out = translateCall(env, mToLegacy, name, data, len, variant);
         if (!out) {
