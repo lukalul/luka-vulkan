@@ -99,12 +99,11 @@ public final class CompatMapping {
 	public static String jniResolveClass(String name) {
 		if (name == null) return null;
 		String slash = name.replace('.', '/');
+		// Official (obfuscated) class names are deliberately not resolved here: runtime-name overlays probe them to
+		// detect a vanilla client, and resolving the probe would make them switch to their vanilla bytecode path.
 		String hit = named2int.get(slash);
-		boolean isNamed = hit != null;
-		if (!isNamed) hit = off2int.get(slash);
 		if (hit == null) return null;
-		boolean alsoOther = isNamed ? off2int.containsKey(slash) : named2int.containsKey(slash);
-		if (!alsoOther && !(isNamed && variant == SRG)) variant = isNamed ? NAMED : OFFICIAL;
+		if (!off2int.containsKey(slash) && variant != SRG) variant = NAMED;
 		return hit;
 	}
 
@@ -243,22 +242,12 @@ public final class CompatMapping {
 			logHit(owner, name, desc, result, SRG);
 			return result;
 		}
-		result = resolveMemberInChain(chain, name, desc, offMembers, off2int);
-		if (result != null) {
-			variant = OFFICIAL;
-			logHit(owner, name, desc, result, OFFICIAL);
-			return result;
-		}
+		// Official (obfuscated) member names are deliberately not resolved here (see jniResolveClass).
 		// constructors and synthetic/added members are not renamed: keep the name and only translate the descriptor
 		String dNamed = translateDesc(desc, named2int);
 		if (!dNamed.equals(desc)) {
 			variant = NAMED;
 			return new String[]{name, dNamed};
-		}
-		String dOff = translateDesc(desc, off2int);
-		if (!dOff.equals(desc)) {
-			variant = OFFICIAL;
-			return new String[]{name, dOff};
 		}
 		if (missLogs++ < 60) {
 			System.err.println("[compat] member miss: " + owner.getName() + "." + name + desc + (method ? " (method)" : " (field)"));

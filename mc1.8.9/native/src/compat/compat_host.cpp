@@ -142,6 +142,13 @@ namespace {
         return cls;
     }
 
+    void markLegacyActive(const char *kind, const char *name) {
+        if (!g_legacyActive) {
+            logLine("legacy namespace activated: %s %s", kind, name ? name : "?");
+        }
+        g_legacyActive = true;
+    }
+
     jclass JNICALL hookedFindClass(JNIEnv *env, const char *name) {
         jclass cls = g_orig.FindClass(env, name);
         if (cls) return cls;
@@ -154,7 +161,7 @@ namespace {
         if (!cls) {
             logLine("FindClass fallback failed: %s -> %s", name, mapped.c_str());
         } else {
-            g_legacyActive = true;
+            markLegacyActive("class", name);
         }
         return cls;
     }
@@ -172,7 +179,7 @@ namespace {
         if (mappedName.empty()) return nullptr;
         jmethodID id = isStatic ? g_orig.GetStaticMethodID(env, cls, mappedName.c_str(), mappedSig.c_str())
                                 : g_orig.GetMethodID(env, cls, mappedName.c_str(), mappedSig.c_str());
-        if (id) g_legacyActive = true;
+        if (id) markLegacyActive("method", name);
         return id;
     }
 
@@ -189,7 +196,7 @@ namespace {
         if (mappedName.empty()) return nullptr;
         jfieldID id = isStatic ? g_orig.GetStaticFieldID(env, cls, mappedName.c_str(), mappedSig.c_str())
                                : g_orig.GetFieldID(env, cls, mappedName.c_str(), mappedSig.c_str());
-        if (id) g_legacyActive = true;
+        if (id) markLegacyActive("field", name);
         return id;
     }
 
