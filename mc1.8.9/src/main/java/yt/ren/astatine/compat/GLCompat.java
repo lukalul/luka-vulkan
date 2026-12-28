@@ -1011,45 +1011,190 @@ public final class GLCompat {
 	// ---- pixel read-back (screen capture): pixel buffers are plain memory, reads complete immediately ----
 
 	private static final Map<Integer, ByteBuffer> PIXEL_BUFFERS = new HashMap<>();
+	private static final Map<Integer, byte[]> VBO_BUFFERS = new HashMap<>();
+	private static final Map<Integer, ByteBuffer> MAPPED_BUFFERS = new HashMap<>();
 	private static int nextPixelBuffer = 1;
 	private static int boundPackBuffer;
+	private static int boundArrayBuffer;
+	private static int boundElementBuffer;
 	private static int packAlignment = 4;
 
 	public static int glGenBuffers() {
 		return nextPixelBuffer++;
 	}
 
+	public static void glGenBuffers(IntBuffer buffers) {
+		for (int i = buffers.position(); i < buffers.limit(); i++) buffers.put(i, nextPixelBuffer++);
+	}
+
 	public static void glBindBuffer(int target, int buffer) {
 		if (target == 0x88EB) boundPackBuffer = buffer; // GL_PIXEL_PACK_BUFFER
+		else if (target == 0x8892) boundArrayBuffer = buffer; // GL_ARRAY_BUFFER
+		else if (target == 0x8893) boundElementBuffer = buffer; // GL_ELEMENT_ARRAY_BUFFER
+	}
+
+	private static int vboId(int target) {
+		return target == 0x8893 ? boundElementBuffer : target == 0x8892 ? boundArrayBuffer : 0;
+	}
+
+	private static ByteBuffer copyBytes(ByteBuffer data) {
+		return data == null ? null : data.duplicate();
+	}
+
+	private static ByteBuffer copyBytes(FloatBuffer data) {
+		if (data == null) return null;
+		FloatBuffer d = data.duplicate();
+		int n = d.remaining();
+		ByteBuffer out = ByteBuffer.allocateDirect(n * 4).order(ByteOrder.nativeOrder());
+		out.asFloatBuffer().put(d);
+		return out.position(0).limit(n * 4);
+	}
+
+	private static ByteBuffer copyBytes(IntBuffer data) {
+		if (data == null) return null;
+		IntBuffer d = data.duplicate();
+		int n = d.remaining();
+		ByteBuffer out = ByteBuffer.allocateDirect(n * 4).order(ByteOrder.nativeOrder());
+		out.asIntBuffer().put(d);
+		return out.position(0).limit(n * 4);
+	}
+
+	private static ByteBuffer copyBytes(java.nio.ShortBuffer data) {
+		if (data == null) return null;
+		java.nio.ShortBuffer d = data.duplicate();
+		int n = d.remaining();
+		ByteBuffer out = ByteBuffer.allocateDirect(n * 2).order(ByteOrder.nativeOrder());
+		out.asShortBuffer().put(d);
+		return out.position(0).limit(n * 2);
+	}
+
+	private static ByteBuffer copyBytes(java.nio.DoubleBuffer data) {
+		if (data == null) return null;
+		java.nio.DoubleBuffer d = data.duplicate();
+		int n = d.remaining();
+		ByteBuffer out = ByteBuffer.allocateDirect(n * 8).order(ByteOrder.nativeOrder());
+		out.asDoubleBuffer().put(d);
+		return out.position(0).limit(n * 8);
+	}
+
+	private static void storeBufferData(int target, ByteBuffer data) {
+		int id = vboId(target);
+		if (id == 0 || data == null) return;
+		byte[] copy = new byte[data.remaining()];
+		data.get(copy);
+		VBO_BUFFERS.put(id, copy);
+	}
+
+	private static void storeBufferPatch(int target, long offset, ByteBuffer data) {
+		int id = vboId(target);
+		if (id == 0 || data == null) return;
+		byte[] bytes = VBO_BUFFERS.get(id);
+		if (bytes == null) return;
+		int at = (int) offset;
+		int length = Math.min(data.remaining(), Math.max(0, bytes.length - at));
+		if (at < 0 || length <= 0) return;
+		data.get(bytes, at, length);
 	}
 
 	public static void glBufferData(int target, long size, int usage) {
 		if (target == 0x88EB && boundPackBuffer != 0) {
 			PIXEL_BUFFERS.put(boundPackBuffer, ByteBuffer.allocateDirect((int) size).order(ByteOrder.nativeOrder()));
+		} else {
+			int id = vboId(target);
+			if (id != 0) VBO_BUFFERS.put(id, new byte[(int) Math.max(0, Math.min(size, 64L << 20))]);
 		}
 	}
 
+	public static void glBufferData(int target, ByteBuffer data, int usage) {
+		storeBufferData(target, copyBytes(data));
+	}
+
+	public static void glBufferData(int target, FloatBuffer data, int usage) {
+		storeBufferData(target, copyBytes(data));
+	}
+
+	public static void glBufferData(int target, IntBuffer data, int usage) {
+		storeBufferData(target, copyBytes(data));
+	}
+
+	public static void glBufferData(int target, java.nio.ShortBuffer data, int usage) {
+		storeBufferData(target, copyBytes(data));
+	}
+
+	public static void glBufferData(int target, java.nio.DoubleBuffer data, int usage) {
+		storeBufferData(target, copyBytes(data));
+	}
+
+	public static void glBufferSubData(int target, long offset, ByteBuffer data) {
+		storeBufferPatch(target, offset, copyBytes(data));
+	}
+
+	public static void glBufferSubData(int target, long offset, FloatBuffer data) {
+		storeBufferPatch(target, offset, copyBytes(data));
+	}
+
+	public static void glBufferSubData(int target, long offset, IntBuffer data) {
+		storeBufferPatch(target, offset, copyBytes(data));
+	}
+
+	public static void glBufferSubData(int target, long offset, java.nio.ShortBuffer data) {
+		storeBufferPatch(target, offset, copyBytes(data));
+	}
+
+	public static void glBufferSubData(int target, long offset, java.nio.DoubleBuffer data) {
+		storeBufferPatch(target, offset, copyBytes(data));
+	}
+
 	public static ByteBuffer glMapBuffer(int target, int access, long length, ByteBuffer old) {
-		ByteBuffer buffer = target == 0x88EB ? PIXEL_BUFFERS.get(boundPackBuffer) : null;
-		if (buffer != null) {
-			buffer.clear();
-			PendingRead read = PENDING_READS.remove(boundPackBuffer);
-			if (read != null) Native.readbackFinish(read.ticket, read.format, read.alignment, MemoryUtil.memAddress0(buffer) + read.offset);
+		if (target == 0x88EB) {
+			ByteBuffer buffer = PIXEL_BUFFERS.get(boundPackBuffer);
+			if (buffer != null) {
+				buffer.clear();
+				PendingRead read = PENDING_READS.remove(boundPackBuffer);
+				if (read != null) Native.readbackFinish(read.ticket, read.format, read.alignment, MemoryUtil.memAddress0(buffer) + read.offset);
+			}
+			return buffer;
 		}
-		return buffer;
+		int id = vboId(target);
+		byte[] bytes = VBO_BUFFERS.get(id);
+		if (bytes == null) return null;
+		ByteBuffer mapped = ByteBuffer.allocateDirect(bytes.length).order(ByteOrder.nativeOrder());
+		mapped.put(bytes).flip();
+		MAPPED_BUFFERS.put(id, mapped);
+		return mapped;
 	}
 
 	public static ByteBuffer glMapBuffer(int target, int access) {
 		return glMapBuffer(target, access, 0L, null);
 	}
 
+	public static ByteBuffer glMapBuffer(int target, int access, ByteBuffer old) {
+		return glMapBuffer(target, access, 0L, old);
+	}
+
 	public static boolean glUnmapBuffer(int target) {
+		if (target != 0x88EB) {
+			int id = vboId(target);
+			ByteBuffer mapped = MAPPED_BUFFERS.remove(id);
+			if (mapped != null) {
+				byte[] bytes = new byte[mapped.limit()];
+				mapped.position(0);
+				mapped.get(bytes);
+				VBO_BUFFERS.put(id, bytes);
+			}
+		}
 		return true;
 	}
 
 	public static void glDeleteBuffers(int buffer) {
 		PIXEL_BUFFERS.remove(buffer);
+		VBO_BUFFERS.remove(buffer);
+		MAPPED_BUFFERS.remove(buffer);
 		PENDING_READS.remove(buffer);
+	}
+
+	public static void glDeleteBuffers(IntBuffer buffers) {
+		for (int i = buffers.position(); i < buffers.limit(); i++) glDeleteBuffers(buffers.get(i));
 	}
 
 	public static void glPixelStorei(int name, int value) {
@@ -1103,9 +1248,11 @@ public final class GLCompat {
 	private static final Map<Integer, Integer> SHADER_TYPES = new HashMap<>();
 	private static final Map<Integer, List<Integer>> PROGRAM_SHADERS = new HashMap<>();
 	private static final Map<Integer, Integer> PROGRAM_KINDS = new HashMap<>();
+	private static final Map<Integer, Map<String, Integer>> PROGRAM_ATTRIBS = new HashMap<>();
 	private static final Map<Integer, CustomProgram> CUSTOM_PROGRAMS = new HashMap<>();
 	private static final Map<Integer, String> PROGRAM_LOGS = new HashMap<>();
 	private static int nextShader = 1;
+	private static int linkFailures;
 	private static int currentProgram;
 	private static CustomProgram currentCustom;
 	private static boolean customBound;
@@ -1147,12 +1294,53 @@ public final class GLCompat {
 	public static int glCreateProgram() {
 		int id = nextShader++;
 		PROGRAM_SHADERS.put(id, new ArrayList<>());
+		PROGRAM_ATTRIBS.put(id, new HashMap<>());
 		return id;
 	}
 
 	public static void glAttachShader(int program, int shader) {
 		List<Integer> shaders = PROGRAM_SHADERS.get(program);
 		if (shaders != null) shaders.add(shader);
+	}
+
+	public static void glBindAttribLocation(int program, int index, CharSequence name) {
+		if (name == null) return;
+		String text = name.toString();
+		PROGRAM_ATTRIBS.computeIfAbsent(program, k -> new HashMap<>()).put(text, index);
+		CustomProgram custom = CUSTOM_PROGRAMS.get(program);
+		if (custom != null) custom.bindAttribLocation(text, index);
+	}
+
+	public static void glBindAttribLocation(int program, int index, ByteBuffer name) {
+		glBindAttribLocation(program, index, readName(name));
+	}
+
+	public static int glGetAttribLocation(int program, CharSequence name) {
+		if (name == null) return -1;
+		String text = name.toString();
+		Map<String, Integer> bound = PROGRAM_ATTRIBS.get(program);
+		if (bound != null && bound.containsKey(text)) return bound.get(text);
+		CustomProgram custom = CUSTOM_PROGRAMS.get(program);
+		return custom != null ? custom.defaultLocation(text) : -1;
+	}
+
+	public static int glGetAttribLocation(int program, ByteBuffer name) {
+		return glGetAttribLocation(program, readName(name));
+	}
+
+	public static void glBindFragDataLocation(int program, int color, CharSequence name) {
+	}
+
+	public static void glBindFragDataLocation(int program, int color, ByteBuffer name) {
+	}
+
+	private static String readName(ByteBuffer name) {
+		if (name == null) return "";
+		byte[] bytes = new byte[name.remaining()];
+		name.duplicate().get(bytes);
+		int length = 0;
+		while (length < bytes.length && bytes[length] != 0) length++;
+		return new String(bytes, 0, length, java.nio.charset.StandardCharsets.UTF_8);
 	}
 
 	public static void glDetachShader(int program, int shader) {
@@ -1186,12 +1374,12 @@ public final class GLCompat {
 			PROGRAM_LOGS.put(program, "a program needs a vertex and a fragment shader on this renderer");
 		} else {
 			try {
-				CustomProgram linked = CustomProgram.link(vertex, fragment);
+				CustomProgram linked = CustomProgram.link(vertex, fragment, PROGRAM_ATTRIBS.get(program));
 				CUSTOM_PROGRAMS.put(program, linked);
 				PROGRAM_LOG.info("GLSL program {} runs as Vulkan program {} (uniforms {})", program, linked.id, linked.uniformNames());
 			} catch (CustomProgram.LinkException failure) {
 				PROGRAM_LOGS.put(program, failure.getMessage());
-				PROGRAM_LOG.warn("GLSL program {} did not link: {}", program, failure.getMessage());
+				if (linkFailures++ < 8) PROGRAM_LOG.warn("GLSL program {} did not link: {}", program, failure.getMessage());
 			}
 		}
 		if (program == currentProgram) glUseProgram(program);
@@ -1225,6 +1413,7 @@ public final class GLCompat {
 	public static void glDeleteProgram(int program) {
 		PROGRAM_SHADERS.remove(program);
 		PROGRAM_KINDS.remove(program);
+		PROGRAM_ATTRIBS.remove(program);
 		CUSTOM_PROGRAMS.remove(program);
 		PROGRAM_LOGS.remove(program);
 	}
@@ -1389,6 +1578,381 @@ public final class GLCompat {
 
 	public static void glUniformMatrix4fv(int location, boolean transpose, FloatBuffer values) { setMatrixBuffer(location, 4, transpose, values); }
 
+	// ---- generic vertex attributes, vertex arrays and indexed/array draws (GL 1.5 / 2.0 / 3.0) ----
+
+	private static final class AttribState {
+		int size = 4, type = 0x1406, stride;
+		boolean normalized, enabled;
+		int buffer;
+		long offset;
+		ByteBuffer client;
+	}
+
+	private static final class VaoState {
+		final Map<Integer, AttribState> attribs = new HashMap<>();
+	}
+
+	private static final Map<Integer, VaoState> VAOS = new HashMap<>();
+	private static int boundVao;
+	private static int nextVao = 1;
+	private static final float[][] CURRENT_ATTRIB = new float[16][4];
+	private static ByteBuffer drawVertices = ByteBuffer.allocateDirect(1 << 16).order(ByteOrder.nativeOrder());
+
+	static {
+		for (float[] value : CURRENT_ATTRIB) value[3] = 1f;
+	}
+
+	private static VaoState currentVao() {
+		return VAOS.computeIfAbsent(boundVao, k -> new VaoState());
+	}
+
+	public static int glGenVertexArrays() {
+		return nextVao++;
+	}
+
+	public static void glGenVertexArrays(IntBuffer ids) {
+		for (int i = ids.position(); i < ids.limit(); i++) ids.put(i, nextVao++);
+	}
+
+	public static void glBindVertexArray(int array) {
+		boundVao = array;
+	}
+
+	public static void glDeleteVertexArrays(int array) {
+		VAOS.remove(array);
+	}
+
+	public static void glDeleteVertexArrays(IntBuffer ids) {
+		for (int i = ids.position(); i < ids.limit(); i++) VAOS.remove(ids.get(i));
+	}
+
+	public static void glEnableVertexAttribArray(int index) {
+		currentVao().attribs.computeIfAbsent(index, k -> new AttribState()).enabled = true;
+	}
+
+	public static void glDisableVertexAttribArray(int index) {
+		currentVao().attribs.computeIfAbsent(index, k -> new AttribState()).enabled = false;
+	}
+
+	public static void glVertexAttribPointer(int index, int size, int type, boolean normalized, int stride, long pointer) {
+		AttribState a = currentVao().attribs.computeIfAbsent(index, k -> new AttribState());
+		a.size = size;
+		a.type = type;
+		a.normalized = normalized;
+		a.stride = stride;
+		a.buffer = boundArrayBuffer;
+		a.offset = pointer;
+		a.client = null;
+	}
+
+	private static void clientPointer(int index, int size, int type, boolean normalized, int stride, ByteBuffer client) {
+		AttribState a = currentVao().attribs.computeIfAbsent(index, k -> new AttribState());
+		a.size = size;
+		a.type = type;
+		a.normalized = normalized;
+		a.stride = stride;
+		a.buffer = 0;
+		a.offset = 0;
+		a.client = client == null ? null : client.duplicate();
+	}
+
+	public static void glVertexAttribPointer(int index, int size, int type, boolean normalized, int stride, ByteBuffer pointer) {
+		clientPointer(index, size, type, normalized, stride, pointer);
+	}
+
+	public static void glVertexAttribPointer(int index, int size, int type, boolean normalized, int stride, FloatBuffer pointer) {
+		clientPointer(index, size, type, normalized, stride, copyBytes(pointer));
+	}
+
+	public static void glVertexAttribPointer(int index, int size, int type, boolean normalized, int stride, IntBuffer pointer) {
+		clientPointer(index, size, type, normalized, stride, copyBytes(pointer));
+	}
+
+	public static void glVertexAttribPointer(int index, int size, int type, boolean normalized, int stride, java.nio.ShortBuffer pointer) {
+		clientPointer(index, size, type, normalized, stride, copyBytes(pointer));
+	}
+
+	public static void glVertexAttribPointer(int index, int size, int type, boolean normalized, int stride, java.nio.DoubleBuffer pointer) {
+		clientPointer(index, size, type, normalized, stride, copyBytes(pointer));
+	}
+
+	public static void glVertexAttribPointer(int index, int size, boolean normalized, int stride, FloatBuffer pointer) {
+		clientPointer(index, size, 0x1406, normalized, stride, copyBytes(pointer));
+	}
+
+	public static void glVertexAttribPointer(int index, int size, boolean normalized, int stride, java.nio.DoubleBuffer pointer) {
+		clientPointer(index, size, 0x140A, normalized, stride, copyBytes(pointer));
+	}
+
+	public static void glVertexAttribPointer(int index, int size, boolean unsigned, boolean normalized, int stride, ByteBuffer pointer) {
+		clientPointer(index, size, unsigned ? 0x1401 : 0x1400, normalized, stride, pointer);
+	}
+
+	public static void glVertexAttribPointer(int index, int size, boolean unsigned, boolean normalized, int stride, IntBuffer pointer) {
+		clientPointer(index, size, unsigned ? 0x1405 : 0x1404, normalized, stride, copyBytes(pointer));
+	}
+
+	public static void glVertexAttribPointer(int index, int size, boolean unsigned, boolean normalized, int stride, java.nio.ShortBuffer pointer) {
+		clientPointer(index, size, unsigned ? 0x1403 : 0x1402, normalized, stride, copyBytes(pointer));
+	}
+
+	private static void setCurrentAttrib(int index, float x, float y, float z, float w) {
+		if (index < 0 || index >= CURRENT_ATTRIB.length) return;
+		CURRENT_ATTRIB[index][0] = x;
+		CURRENT_ATTRIB[index][1] = y;
+		CURRENT_ATTRIB[index][2] = z;
+		CURRENT_ATTRIB[index][3] = w;
+	}
+
+	public static void glVertexAttrib1f(int index, float x) {
+		setCurrentAttrib(index, x, 0f, 0f, 1f);
+	}
+
+	public static void glVertexAttrib2f(int index, float x, float y) {
+		setCurrentAttrib(index, x, y, 0f, 1f);
+	}
+
+	public static void glVertexAttrib3f(int index, float x, float y, float z) {
+		setCurrentAttrib(index, x, y, z, 1f);
+	}
+
+	public static void glVertexAttrib4f(int index, float x, float y, float z, float w) {
+		setCurrentAttrib(index, x, y, z, w);
+	}
+
+	public static void glVertexAttrib4s(int index, short x, short y, short z, short w) {
+		setCurrentAttrib(index, x, y, z, w);
+	}
+
+	public static void glVertexAttrib4d(int index, double x, double y, double z, double w) {
+		setCurrentAttrib(index, (float) x, (float) y, (float) z, (float) w);
+	}
+
+	public static void glVertexAttrib4Nub(int index, byte x, byte y, byte z, byte w) {
+		setCurrentAttrib(index, (x & 0xFF) / 255f, (y & 0xFF) / 255f, (z & 0xFF) / 255f, (w & 0xFF) / 255f);
+	}
+
+	public static void glDrawArrays(int mode, int first, int count) {
+		drawGeneric(mode, first, count, null);
+	}
+
+	public static void glDrawElements(int mode, int count, int type, long offset) {
+		byte[] elements = VBO_BUFFERS.get(boundElementBuffer);
+		if (elements == null) return;
+		int[] indices = readIndices(elements, (int) offset, count, type);
+		if (indices != null) drawGeneric(mode, 0, count, indices);
+	}
+
+	public static void glDrawElements(int mode, int count, int type, ByteBuffer indices) {
+		if (indices == null) return;
+		ByteBuffer data = indices.duplicate();
+		byte[] bytes = new byte[data.remaining()];
+		data.get(bytes);
+		int[] order = readIndices(bytes, 0, count, type);
+		if (order != null) drawGeneric(mode, 0, count, order);
+	}
+
+	private static int typeSize(int type) {
+		switch (type) {
+			case 0x1400: case 0x1401: return 1;
+			case 0x1402: case 0x1403: case 0x140B: return 2;
+			case 0x1406: case 0x1404: case 0x1405: return 4;
+			case 0x140A: return 8;
+			default: return 4;
+		}
+	}
+
+	private static int[] readIndices(byte[] data, int offset, int count, int type) {
+		int elem = type == 0x1401 ? 1 : type == 0x1403 ? 2 : 4;
+		if (offset < 0 || count < 0 || offset + count * elem > data.length) return null;
+		int[] order = new int[count];
+		for (int i = 0; i < count; i++) {
+			int at = offset + i * elem;
+			if (elem == 1) order[i] = data[at] & 0xFF;
+			else if (elem == 2) order[i] = (data[at] & 0xFF) | ((data[at + 1] & 0xFF) << 8);
+			else order[i] = (data[at] & 0xFF) | ((data[at + 1] & 0xFF) << 8)
+					| ((data[at + 2] & 0xFF) << 16) | ((data[at + 3] & 0xFF) << 24);
+		}
+		return order;
+	}
+
+	private static float readComponent(byte[] data, long at, int type, boolean normalized) {
+		int i = (int) at;
+		int size = typeSize(type);
+		if (i < 0 || i + size > data.length) return 0f;
+		switch (type) {
+			case 0x1400: return normalized ? data[i] / 127f : data[i];
+			case 0x1401: return normalized ? (data[i] & 0xFF) / 255f : (data[i] & 0xFF);
+			case 0x1402: return normalized ? (short) ((data[i] & 0xFF) | (data[i + 1] << 8)) / 32767f
+					: (short) ((data[i] & 0xFF) | (data[i + 1] << 8));
+			case 0x1403: return normalized ? (((data[i] & 0xFF) | ((data[i + 1] & 0xFF) << 8)) & 0xFFFF) / 65535f
+					: ((data[i] & 0xFF) | ((data[i + 1] & 0xFF) << 8)) & 0xFFFF;
+			case 0x1404: return (data[i] & 0xFF) | ((data[i + 1] & 0xFF) << 8) | ((data[i + 2] & 0xFF) << 16) | (data[i + 3] << 24);
+			case 0x1405: return Float.intBitsToFloat((data[i] & 0xFF) | ((data[i + 1] & 0xFF) << 8) | ((data[i + 2] & 0xFF) << 16) | ((data[i + 3] & 0xFF) << 24));
+			case 0x140A: {
+				long bits = 0;
+				for (int b = 0; b < 8; b++) bits |= (long) (data[i + b] & 0xFF) << (8 * b);
+				return (float) Double.longBitsToDouble(bits);
+			}
+			default:
+				return Float.intBitsToFloat((data[i] & 0xFF) | ((data[i + 1] & 0xFF) << 8) | ((data[i + 2] & 0xFF) << 16) | ((data[i + 3] & 0xFF) << 24));
+		}
+	}
+
+	private static float readComponentClient(ByteBuffer buffer, long at, int type, boolean normalized) {
+		ByteBuffer data = buffer.duplicate();
+		int base = data.position();
+		int i = base + (int) at;
+		int size = typeSize(type);
+		if (i < 0 || i + size > data.limit()) return 0f;
+		byte[] temp = new byte[size];
+		for (int b = 0; b < size; b++) temp[b] = data.get(i + b);
+		return readComponent(temp, 0, type, normalized);
+	}
+
+	private static void readVertex(VaoState vao, int location, int vertex, float[] out, float dx, float dy, float dz, float dw) {
+		out[0] = dx; out[1] = dy; out[2] = dz; out[3] = dw;
+		if (location < 0) return;
+		AttribState a = vao.attribs.get(location);
+		if (a != null && a.enabled) {
+			byte[] vbo = a.buffer != 0 ? VBO_BUFFERS.get(a.buffer) : null;
+			if (vbo != null || a.client != null) {
+				int elem = typeSize(a.type);
+				int stride = a.stride > 0 ? a.stride : a.size * elem;
+				long base = a.offset + (long) vertex * stride;
+				for (int c = 0; c < a.size && c < 4; c++) {
+					long at = base + (long) c * elem;
+					out[c] = vbo != null ? readComponent(vbo, at, a.type, a.normalized)
+							: readComponentClient(a.client, at, a.type, a.normalized);
+				}
+				return;
+			}
+		}
+		float[] current = CURRENT_ATTRIB[location];
+		out[0] = current[0]; out[1] = current[1]; out[2] = current[2]; out[3] = current[3];
+	}
+
+	private static int[] expandPrimitives(int mode, int count, int[] indices, int first) {
+		int[] src = new int[count];
+		for (int i = 0; i < count; i++) src[i] = indices != null ? indices[i] : first + i;
+		int[] out;
+		int at = 0;
+		if (mode == 0x0005) {
+			out = new int[Math.max(0, count - 2) * 3];
+			for (int i = 0; i + 2 < count; i++) {
+				if ((i & 1) == 0) { out[at++] = src[i]; out[at++] = src[i + 1]; out[at++] = src[i + 2]; }
+				else { out[at++] = src[i + 1]; out[at++] = src[i]; out[at++] = src[i + 2]; }
+			}
+		} else if (mode == 0x0006) {
+			out = new int[Math.max(0, count - 2) * 3];
+			for (int i = 0; i + 2 < count; i++) { out[at++] = src[0]; out[at++] = src[i + 1]; out[at++] = src[i + 2]; }
+		} else if (mode == 0x0007) {
+			out = new int[count / 4 * 6];
+			for (int i = 0; i + 3 < count; i += 4) {
+				out[at++] = src[i]; out[at++] = src[i + 1]; out[at++] = src[i + 2];
+				out[at++] = src[i]; out[at++] = src[i + 2]; out[at++] = src[i + 3];
+			}
+		} else {
+			out = new int[Math.max(0, count - 2) * 3];
+			for (int i = 0; i + 3 < count; i += 2) {
+				out[at++] = src[i]; out[at++] = src[i + 1]; out[at++] = src[i + 2];
+				out[at++] = src[i + 2]; out[at++] = src[i + 1]; out[at++] = src[i + 3];
+			}
+		}
+		return java.util.Arrays.copyOf(out, at);
+	}
+
+	private static void drawGeneric(int mode, int first, int count, int[] indices) {
+		CustomProgram custom = currentCustom;
+		if (custom == null || count <= 0) return;
+		VaoState vao = VAOS.get(boundVao);
+		if (vao == null) return;
+		int posLoc = -1, colorLoc = -1, uvLoc = -1;
+		int[] extraLoc = new int[custom.extraCount];
+		java.util.Arrays.fill(extraLoc, -1);
+		for (int loc = 0; loc < 16; loc++) {
+			int role = custom.roleAt(loc);
+			if (role == 0) posLoc = loc;
+			else if (role == 1) colorLoc = loc;
+			else if (role == 2) uvLoc = loc;
+			else if (role >= 3 && role - 3 < extraLoc.length) extraLoc[role - 3] = loc;
+		}
+		int[] sequence;
+		int outMode = mode;
+		int groupSize;
+		if (mode == 0x0004) {
+			sequence = new int[count];
+			for (int i = 0; i < count; i++) sequence[i] = indices != null ? indices[i] : first + i;
+			groupSize = 3;
+		} else if (mode == 0x0005 || mode == 0x0006 || mode == 0x0007 || mode == 0x0008) {
+			sequence = expandPrimitives(mode, count, indices, first);
+			outMode = 0x0004;
+			groupSize = 3;
+		} else {
+			sequence = new int[count];
+			for (int i = 0; i < count; i++) sequence[i] = indices != null ? indices[i] : first + i;
+			groupSize = mode == 0x0001 || mode == 0x0002 || mode == 0x0003 ? 2 : 1;
+		}
+		int drawn = sequence.length;
+		if (drawn == 0) return;
+		if (drawVertices.capacity() < drawn * STRIDE) {
+			drawVertices = ByteBuffer.allocateDirect(drawn * STRIDE * 2).order(ByteOrder.nativeOrder());
+		}
+		drawVertices.clear();
+		int extraCount = custom.extraCount;
+		float[] extras = extraCount > 0 ? new float[drawn * extraCount * 4] : null;
+		float[] attrib = new float[4];
+		for (int vi = 0; vi < drawn; vi++) {
+			int vertex = sequence[vi];
+			readVertex(vao, posLoc, vertex, attrib, 0f, 0f, 0f, 1f);
+			float x = attrib[0], y = attrib[1], z = attrib[2];
+			readVertex(vao, colorLoc, vertex, attrib, 1f, 1f, 1f, 1f);
+			float r = attrib[0], g = attrib[1], b = attrib[2], a = attrib[3];
+			readVertex(vao, uvLoc, vertex, attrib, 0f, 0f, 0f, 0f);
+			float u = attrib[0], v = attrib[1];
+			drawVertices.putFloat(x).putFloat(y).putFloat(z).putFloat(u).putFloat(v);
+			drawVertices.put(unit(r)).put(unit(g)).put(unit(b)).put(unit(a));
+			drawVertices.put((byte) 0).put((byte) 0).put((byte) 0).put((byte) 0);
+			for (int e = 0; e < extraCount; e++) {
+				readVertex(vao, extraLoc[e], vertex, attrib, 0f, 0f, 0f, 1f);
+				int at = (vi * extraCount + e) * 4;
+				extras[at] = attrib[0];
+				extras[at + 1] = attrib[1];
+				extras[at + 2] = attrib[2];
+				extras[at + 3] = attrib[3];
+			}
+		}
+		long address = MemoryUtil.memAddress0(drawVertices);
+		if (extraCount == 0) {
+			WorldDraws.draw(layout(), outMode, address, drawn);
+			return;
+		}
+		int start = 0;
+		while (start < drawn) {
+			int end = Math.min(drawn, start + groupSize);
+			int firstExtra = start * extraCount * 4;
+			while (end < drawn) {
+				int next = end * extraCount * 4;
+				boolean same = true;
+				for (int k = 0; k < extraCount * 4; k++) {
+					if (extras[firstExtra + k] != extras[next + k]) {
+						same = false;
+						break;
+					}
+				}
+				if (!same) break;
+				end = Math.min(drawn, end + groupSize);
+			}
+			for (int e = 0; e < extraCount; e++) {
+				int at = firstExtra + e * 4;
+				custom.setExtra(e, extras[at], extras[at + 1], extras[at + 2], extras[at + 3]);
+			}
+			GL.programData(custom.words, custom.words.length);
+			WorldDraws.draw(layout(), outMode, address + (long) start * STRIDE, end - start);
+			start = end;
+		}
+	}
+
 	// ---- immediate mode ----
 
 	private static boolean inBegin;
@@ -1422,6 +1986,10 @@ public final class GLCompat {
 	public static void glEnd() {
 		inBegin = false;
 		if (vertices == 0) return;
+		if (currentCustom != null && currentCustom.extraCount > 0) {
+			currentCustom.setExtrasFrom(CURRENT_ATTRIB);
+			GL.programData(currentCustom.words, currentCustom.words.length);
+		}
 		long source = MemoryUtil.memAddress0(immediate);
 		if (!captureDraw(layout(), beginMode, source, vertices)) {
 			// luka: through WorldDraws, so inside a shader pack's world pass the draw gets the pack's program (cbui's

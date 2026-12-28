@@ -25,7 +25,7 @@ import java.util.regex.Pattern;
  * {@code gl_FrontColor}, {@code gl_FragColor}, {@code gl_FragData[0]} and {@code gl_FragCoord} are provided with
  * OpenGL's meaning, and {@code gl_Position} is turned into Vulkan's clip space after the mod's {@code main}.</li>
  * </ul>
- * Not supported, so the link fails with a reason as a driver's would: generic vertex attributes, other sampler types
+ * Not supported, so the link fails with a reason as a driver's would: other sampler types (vertex attributes are mapped to the draw's fixed inputs or extra slots)
  * (3D, cube, array, shadow), and more than ten varying locations.
  */
 final class CustomProgram {
@@ -35,17 +35,84 @@ final class CustomProgram {
 	private static final int UNITS = 6;
 	private static final int MAX_VARYING_LOCATIONS = 10;
 
+	private static final int ATTRIBUTE_LOCATIONS = 16;
+
 	/** The native program's id. */
 	final int id;
-	/** Uniform words, four per slot. */
+	/** Uniform words, four per slot, followed by one slot per extra generic attribute. */
 	final int[] words;
 	/** Name, including "name[i]" for each array element, to the uniform's first slot. */
 	private final Map<String, Integer> locations;
+	/** Number of uniform slots. */
+	final int uniformSlots;
+	/** Generic vertex attributes other than position, colour and texture coordinate. */
+	final int extraCount;
+	/** Attribute name to role: 0 position, 1 colour, 2 texture coordinate, 3+ extra attribute slot. */
+	private final Map<String, Integer> attributeRoles;
+	private final List<String> attributeOrder;
+	private final int[] roleByLocation = new int[ATTRIBUTE_LOCATIONS];
 
-	private CustomProgram(int id, int slots, Map<String, Integer> locations) {
+	private CustomProgram(int id, int slots, Map<String, Integer> locations, Map<String, Integer> attributeRoles,
+			List<String> attributeOrder, int extraCount, Map<String, Integer> explicitBindings) {
 		this.id = id;
-		this.words = new int[slots * 4];
+		this.uniformSlots = slots;
+		this.extraCount = extraCount;
+		this.words = new int[(slots + extraCount) * 4];
 		this.locations = locations;
+		this.attributeRoles = attributeRoles;
+		this.attributeOrder = attributeOrder;
+		java.util.Arrays.fill(roleByLocation, -1);
+		for (int i = 0; i < attributeOrder.size() && i < ATTRIBUTE_LOCATIONS; i++) {
+			roleByLocation[i] = attributeRoles.getOrDefault(attributeOrder.get(i), -1);
+		}
+		if (explicitBindings != null) {
+			for (Map.Entry<String, Integer> binding : explicitBindings.entrySet()) {
+				bindAttribLocation(binding.getKey(), binding.getValue());
+			}
+		}
+		for (int extra = 0; extra < extraCount; extra++) setExtra(extra, 0f, 0f, 0f, 1f);
+	}
+
+	/** Applies a glBindAttribLocation binding: the draw path reads the attribute from this location. */
+	void bindAttribLocation(String name, int location) {
+		if (name == null || location < 0 || location >= ATTRIBUTE_LOCATIONS) return;
+		Integer role = attributeRoles.get(name);
+		if (role == null) return;
+		for (int i = 0; i < roleByLocation.length; i++) {
+			if (roleByLocation[i] == role) roleByLocation[i] = -1;
+		}
+		roleByLocation[location] = role;
+	}
+
+	/** Role bound at a vertex attribute location, or -1. */
+	int roleAt(int location) {
+		return location >= 0 && location < roleByLocation.length ? roleByLocation[location] : -1;
+	}
+
+	int defaultLocation(String name) {
+		int index = attributeOrder.indexOf(name);
+		return index >= 0 && index < ATTRIBUTE_LOCATIONS ? index : -1;
+	}
+
+	void setExtra(int attribute, float x, float y, float z, float w) {
+		int at = (uniformSlots + attribute) * 4;
+		if (at < 0 || at + 4 > words.length) return;
+		words[at] = Float.floatToRawIntBits(x);
+		words[at + 1] = Float.floatToRawIntBits(y);
+		words[at + 2] = Float.floatToRawIntBits(z);
+		words[at + 3] = Float.floatToRawIntBits(w);
+	}
+
+	/** Fills the extra attribute slots from the current generic attribute values. */
+	void setExtrasFrom(float[][] current) {
+		for (int extra = 0; extra < extraCount; extra++) setExtra(extra, 0f, 0f, 0f, 1f);
+		for (int loc = 0; loc < roleByLocation.length; loc++) {
+			int role = roleByLocation[loc];
+			if (role >= 3 && current != null && loc < current.length) {
+				float[] value = current[loc];
+				setExtra(role - 3, value[0], value[1], value[2], value[3]);
+			}
+		}
 	}
 
 	int location(String name) {
@@ -77,6 +144,11 @@ final class CustomProgram {
 
 	/** Translates and compiles; the native side returns 0 with a log when glslang rejects the result. */
 	static CustomProgram link(List<String> vertexSources, List<String> fragmentSources) throws LinkException {
+		return link(vertexSources, fragmentSources, null);
+	}
+
+	static CustomProgram link(List<String> vertexSources, List<String> fragmentSources,
+			Map<String, Integer> attribLocations) throws LinkException {
 		Translation translation = translate(String.join("\n", vertexSources), String.join("\n", fragmentSources));
 		int id;
 		try {
@@ -86,7 +158,8 @@ final class CustomProgram {
 			throw new LinkException("this renderer's native library cannot compile GLSL programs");
 		}
 		if (id == 0) throw new LinkException(yt.ren.astatine.Native.programLog());
-		return new CustomProgram(id, translation.slots, translation.locations);
+		return new CustomProgram(id, translation.slots, translation.locations, translation.attributeRoles,
+				translation.attributeOrder, translation.extraCount, attribLocations);
 	}
 
 	// ---- translation ----
@@ -95,6 +168,9 @@ final class CustomProgram {
 		String vertex, fragment;
 		int slots;
 		final Map<String, Integer> locations = new LinkedHashMap<>();
+		final Map<String, Integer> attributeRoles = new LinkedHashMap<>();
+		final List<String> attributeOrder = new ArrayList<>();
+		int extraCount;
 	}
 
 	private static final Pattern VERSION = Pattern.compile("^\\s*#\\s*version\\b.*$", Pattern.MULTILINE);
@@ -161,13 +237,26 @@ final class CustomProgram {
 		}
 		result.slots = nextSlot[0];
 
+		// Vertex attributes: position, colour and the first texture coordinate read the draw's fixed vertex; every
+		// other attribute takes one constant slot behind the uniforms.
+		for (Declaration declaration : vertexDeclarations) {
+			if (!declaration.storage.equals("attribute") && !declaration.storage.equals("in")) continue;
+			for (String name : declaration.names) {
+				if (!declaration.type.equals("float") && !declaration.type.equals("vec2")
+						&& !declaration.type.equals("vec3") && !declaration.type.equals("vec4")) {
+					throw new LinkException("vertex attribute " + name + " of type " + declaration.type + " is not supported");
+				}
+				int role = attributeRole(name);
+				if (role < 0) role = 3 + result.extraCount++;
+				result.attributeRoles.put(name, role);
+				result.attributeOrder.add(name);
+			}
+		}
+
 		// Varyings: the same location in both stages, by name
 		Map<String, String[]> varyings = new TreeMap<>();
 		for (Declaration declaration : vertexDeclarations) {
-			if (declaration.storage.equals("attribute") || declaration.storage.equals("in")) {
-				throw new LinkException("vertex attribute " + declaration.names.get(0)
-						+ " is not supported: use gl_Vertex, gl_Color, gl_MultiTexCoord0 or gl_Normal");
-			}
+			if (declaration.storage.equals("attribute") || declaration.storage.equals("in")) continue;
 			if (isVarying(declaration, true)) collectVaryings(declaration, varyings);
 		}
 		for (Declaration declaration : fragmentDeclarations) {
@@ -184,9 +273,20 @@ final class CustomProgram {
 			throw new LinkException("the program passes more than " + MAX_VARYING_LOCATIONS + " varying vectors");
 		}
 
-		result.vertex = emit(vertex, vertexDeclarations, uniforms, varyingLocations, true);
-		result.fragment = emit(fragment, fragmentDeclarations, uniforms, varyingLocations, false);
+		StringBuilder attributeLoads = new StringBuilder();
+		result.vertex = emit(vertex, vertexDeclarations, uniforms, varyingLocations, true, result.slots,
+				result.attributeRoles, result.extraCount, attributeLoads);
+		result.fragment = emit(fragment, fragmentDeclarations, uniforms, varyingLocations, false, result.slots,
+				result.attributeRoles, 0, new StringBuilder());
 		return result;
+	}
+
+	private static int attributeRole(String name) {
+		String lower = name.toLowerCase(java.util.Locale.ROOT);
+		if (lower.contains("position") || lower.contains("vertex") || lower.equals("pos") || lower.equals("a_pos")) return 0;
+		if (lower.contains("color") || lower.contains("colour")) return 1;
+		if (lower.contains("texcoord") || lower.contains("tex_coord") || lower.equals("uv") || lower.startsWith("uv")) return 2;
+		return -1;
 	}
 
 	private static final Pattern FUNCTION_HEADER = Pattern.compile("\\b\\w+\\s+\\w+\\s*\\(([^()]*)\\)\\s*([{;])");
@@ -502,7 +602,8 @@ final class CustomProgram {
 			+ "}\n";
 
 	private static String emit(String source, List<Declaration> declarations, Map<String, Uniform> uniforms,
-			Map<String, Integer> varyingLocations, boolean vertexStage) throws LinkException {
+			Map<String, Integer> varyingLocations, boolean vertexStage, int uniformSlots,
+			Map<String, Integer> attributeRoles, int extraCount, StringBuilder attributeLoads) throws LinkException {
 		StringBuilder body = new StringBuilder();
 		StringBuilder loads = new StringBuilder("void at_loadUniforms() {\n");
 		boolean fragmentOutput = false;
@@ -515,6 +616,14 @@ final class CustomProgram {
 				String name = declaration.names.get(i);
 				int count = declaration.counts.get(i);
 				String array = count > 0 ? "[" + count + "]" : "";
+				if (vertexStage && (declaration.storage.equals("attribute") || declaration.storage.equals("in"))) {
+					if (count > 0) throw new LinkException("array vertex attributes are not supported");
+					int role = attributeRoles.getOrDefault(name, 3);
+					replacement.append(declaration.type).append(' ').append(name).append(";\n");
+					attributeLoads.append("    ").append(name).append(" = ")
+							.append(attributeSource(declaration.type, role, uniformSlots)).append(";\n");
+					continue;
+				}
 				switch (declaration.storage) {
 					case "uniform": {
 						Uniform uniform = uniforms.get(name);
@@ -574,9 +683,53 @@ final class CustomProgram {
 		StringBuilder out = new StringBuilder(COMMON).append(vertexStage ? VERTEX_HEADER : FRAGMENT_HEADER);
 		if (!vertexStage && !fragmentOutput) out.append("layout(location = 0) out vec4 at_FragColor;\n");
 		out.append("void at_main();\n");
-		out.append(code, 0, main.start()).append(loads).append(code.substring(main.start()));
+		out.append(code, 0, main.start()).append(loads);
+		String tail = code.substring(main.start());
+		if (vertexStage && attributeLoads.length() > 0) {
+			int brace = code.indexOf('{', main.end());
+			if (brace >= 0) {
+				tail = code.substring(main.start(), brace + 1) + "\n" + attributeLoads + code.substring(brace + 1);
+			}
+		}
+		out.append(tail);
 		out.append(vertexStage ? VERTEX_MAIN : FRAGMENT_MAIN);
 		return out.toString();
+	}
+
+	/** GLSL the mod's attribute variable is filled with: a fixed vertex input, or its constant slot. */
+	private static String attributeSource(String type, int role, int uniformSlots) {
+		if (role == 0) {
+			switch (type) {
+				case "float": return "at_Vertex.x";
+				case "vec2": return "at_Vertex.xy";
+				case "vec3": return "at_Vertex.xyz";
+				default: return "at_Vertex";
+			}
+		}
+		if (role == 1) {
+			switch (type) {
+				case "float": return "at_Color.r";
+				case "vec2": return "at_Color.rg";
+				case "vec3": return "at_Color.rgb";
+				default: return "at_Color";
+			}
+		}
+		if (role == 2) {
+			switch (type) {
+				case "float": return "at_MultiTexCoord0.x";
+				case "vec2": return "at_MultiTexCoord0.xy";
+				case "vec3": return "at_MultiTexCoord0.xyz";
+				default: return "at_MultiTexCoord0";
+			}
+		}
+		int slot = uniformSlots + Math.max(0, role - 3);
+		String word = "at_words[at_base + " + HEADER_SLOTS + " + " + slot + "]";
+		switch (type) {
+			case "float": return "uintBitsToFloat(" + word + ".x)";
+			case "vec2": return "vec2(uintBitsToFloat(" + word + ".x), uintBitsToFloat(" + word + ".y))";
+			case "vec3": return "vec3(uintBitsToFloat(" + word + ".x), uintBitsToFloat(" + word + ".y), uintBitsToFloat(" + word + ".z))";
+			default: return "vec4(uintBitsToFloat(" + word + ".x), uintBitsToFloat(" + word + ".y), uintBitsToFloat(" + word + ".z), uintBitsToFloat(" + word + ".w))";
+		}
 	}
 
 	private static final Map<String, String> VERTEX_NAMES = new LinkedHashMap<>();
