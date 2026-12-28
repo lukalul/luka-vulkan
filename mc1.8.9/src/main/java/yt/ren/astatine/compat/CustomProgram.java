@@ -94,6 +94,18 @@ final class CustomProgram {
 		return index >= 0 && index < ATTRIBUTE_LOCATIONS ? index : -1;
 	}
 
+	String attributeSummary() {
+		StringBuilder out = new StringBuilder();
+		for (Map.Entry<String, Integer> entry : attributeRoles.entrySet()) {
+			out.append(entry.getKey()).append('=').append(entry.getValue()).append(' ');
+		}
+		out.append("locs:");
+		for (int i = 0; i < roleByLocation.length; i++) {
+			if (roleByLocation[i] >= 0) out.append(' ').append(i).append("->").append(roleByLocation[i]);
+		}
+		return out.toString();
+	}
+
 	void setExtra(int attribute, float x, float y, float z, float w) {
 		int at = (uniformSlots + attribute) * 4;
 		if (at < 0 || at + 4 > words.length) return;

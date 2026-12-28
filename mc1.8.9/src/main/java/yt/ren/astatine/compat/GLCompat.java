@@ -26,6 +26,27 @@ import yt.ren.astatine.shaderpack.WorldDraws;
 public final class GLCompat {
 	private static final int STRIDE = 28;
 
+	// Bounded trace for the generic vertex path (D:/Temp/astatine-gltrace.log); 500 lines at most.
+	private static final StringBuilder GL_TRACE = new StringBuilder();
+	private static int glTraceLines;
+	private static boolean glTraceCleared;
+
+	private static synchronized void glTrace(String line) {
+		try {
+			if (!glTraceCleared) {
+				glTraceCleared = true;
+				java.nio.file.Files.writeString(java.nio.file.Paths.get("D:/Temp/astatine-gltrace.log"), "");
+			}
+			if (glTraceLines >= 500) return;
+			glTraceLines++;
+			GL_TRACE.setLength(0);
+			GL_TRACE.append(line).append('\n');
+			java.nio.file.Files.writeString(java.nio.file.Paths.get("D:/Temp/astatine-gltrace.log"), GL_TRACE.toString(),
+					java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
+		} catch (Throwable ignored) {
+		}
+	}
+
 	private GLCompat() {
 	}
 
@@ -1083,6 +1104,7 @@ public final class GLCompat {
 		byte[] copy = new byte[data.remaining()];
 		data.get(copy);
 		VBO_BUFFERS.put(id, copy);
+		glTrace("bufData target=" + target + " id=" + id + " bytes=" + copy.length);
 	}
 
 	private static void storeBufferPatch(int target, long offset, ByteBuffer data) {
@@ -1092,6 +1114,7 @@ public final class GLCompat {
 		if (bytes == null) return;
 		int at = (int) offset;
 		int length = Math.min(data.remaining(), Math.max(0, bytes.length - at));
+		glTrace("bufSub target=" + target + " id=" + id + " off=" + offset + " len=" + data.remaining() + " cap=" + bytes.length);
 		if (at < 0 || length <= 0) return;
 		data.get(bytes, at, length);
 	}
@@ -1101,7 +1124,10 @@ public final class GLCompat {
 			PIXEL_BUFFERS.put(boundPackBuffer, ByteBuffer.allocateDirect((int) size).order(ByteOrder.nativeOrder()));
 		} else {
 			int id = vboId(target);
-			if (id != 0) VBO_BUFFERS.put(id, new byte[(int) Math.max(0, Math.min(size, 64L << 20))]);
+			if (id != 0) {
+				VBO_BUFFERS.put(id, new byte[(int) Math.max(0, Math.min(size, 64L << 20))]);
+				glTrace("bufAlloc target=" + target + " id=" + id + " size=" + size);
+			}
 		}
 	}
 
@@ -1306,6 +1332,7 @@ public final class GLCompat {
 	public static void glBindAttribLocation(int program, int index, CharSequence name) {
 		if (name == null) return;
 		String text = name.toString();
+		glTrace("bindAttrib prog=" + program + " index=" + index + " name=" + text);
 		PROGRAM_ATTRIBS.computeIfAbsent(program, k -> new HashMap<>()).put(text, index);
 		CustomProgram custom = CUSTOM_PROGRAMS.get(program);
 		if (custom != null) custom.bindAttribLocation(text, index);
@@ -1376,6 +1403,8 @@ public final class GLCompat {
 			try {
 				CustomProgram linked = CustomProgram.link(vertex, fragment, PROGRAM_ATTRIBS.get(program));
 				CUSTOM_PROGRAMS.put(program, linked);
+				glTrace("link prog=" + program + " native=" + linked.id + " slots=" + linked.uniformSlots
+						+ " extras=" + linked.extraCount + " " + linked.attributeSummary());
 				PROGRAM_LOG.info("GLSL program {} runs as Vulkan program {} (uniforms {})", program, linked.id, linked.uniformNames());
 			} catch (CustomProgram.LinkException failure) {
 				PROGRAM_LOGS.put(program, failure.getMessage());
@@ -1615,6 +1644,7 @@ public final class GLCompat {
 	}
 
 	public static void glBindVertexArray(int array) {
+		glTrace("bindVao=" + array);
 		boundVao = array;
 	}
 
@@ -1643,6 +1673,8 @@ public final class GLCompat {
 		a.buffer = boundArrayBuffer;
 		a.offset = pointer;
 		a.client = null;
+		glTrace("attribPtr vao=" + boundVao + " idx=" + index + " size=" + size + " type=" + type + " norm=" + normalized
+				+ " stride=" + stride + " off=" + pointer + " buf=" + boundArrayBuffer);
 	}
 
 	private static void clientPointer(int index, int size, int type, boolean normalized, int stride, ByteBuffer client) {
@@ -1654,6 +1686,8 @@ public final class GLCompat {
 		a.buffer = 0;
 		a.offset = 0;
 		a.client = client == null ? null : client.duplicate();
+		glTrace("attribPtrClient vao=" + boundVao + " idx=" + index + " size=" + size + " type=" + type + " norm=" + normalized
+				+ " stride=" + stride + " bytes=" + (client == null ? -1 : client.remaining()));
 	}
 
 	public static void glVertexAttribPointer(int index, int size, int type, boolean normalized, int stride, ByteBuffer pointer) {
@@ -1862,6 +1896,38 @@ public final class GLCompat {
 		return java.util.Arrays.copyOf(out, at);
 	}
 
+	private static String fmt(float value) {
+		return String.format(java.util.Locale.ROOT, "%.3f", value);
+	}
+
+	private static void appendAttribTrace(StringBuilder t, VaoState vao, int loc) {
+		if (loc < 0) return;
+		AttribState a = vao.attribs.get(loc);
+		if (a == null) {
+			t.append(" a").append(loc).append("=none");
+			return;
+		}
+		byte[] data = a.buffer != 0 ? VBO_BUFFERS.get(a.buffer) : null;
+		t.append(" a").append(loc).append("={sz=").append(a.size).append(",ty=").append(a.type).append(",n=")
+				.append(a.normalized).append(",st=").append(a.stride).append(",off=").append(a.offset).append(",buf=")
+				.append(a.buffer).append(",cap=").append(data == null ? -1 : data.length).append(",client=")
+				.append(a.client != null ? a.client.remaining() : -1).append(",en=").append(a.enabled).append('}');
+	}
+
+	private static void appendUniformMatrix(StringBuilder t, CustomProgram custom, String name) {
+		int slot = custom.location(name);
+		if (slot < 0 || slot * 4 + 16 > custom.words.length) return;
+		t.append(' ').append(name).append('=');
+		for (int c = 0; c < 4; c++) {
+			t.append('[');
+			for (int r = 0; r < 4; r++) {
+				if (r > 0) t.append(',');
+				t.append(fmt(Float.intBitsToFloat(custom.words[(slot + c) * 4 + r])));
+			}
+			t.append(']');
+		}
+	}
+
 	private static void drawGeneric(int mode, int first, int count, int[] indices) {
 		CustomProgram custom = currentCustom;
 		if (custom == null || count <= 0) return;
@@ -1921,6 +1987,41 @@ public final class GLCompat {
 				extras[at + 2] = attrib[2];
 				extras[at + 3] = attrib[3];
 			}
+		}
+		if (glTraceLines < 500) {
+			StringBuilder t = new StringBuilder();
+			t.append("draw prog=").append(custom.id).append(" mode=").append(mode).append(" first=").append(first)
+					.append(" count=").append(count).append(" drawn=").append(drawn).append(" indexed=").append(indices != null)
+					.append(" extras=").append(extraCount);
+			t.append(" roles[");
+			for (int l = 0; l < 16; l++) {
+				int r = custom.roleAt(l);
+				if (r >= 0) t.append(l).append(':').append(r).append(' ');
+			}
+			t.append("] pos=").append(posLoc).append(" col=").append(colorLoc).append(" uv=").append(uvLoc);
+			appendAttribTrace(t, vao, posLoc);
+			appendAttribTrace(t, vao, colorLoc);
+			appendAttribTrace(t, vao, uvLoc);
+			for (int e = 0; e < extraCount; e++) appendAttribTrace(t, vao, extraLoc[e]);
+			if (drawn > 0) {
+				ByteBuffer v0 = drawVertices.duplicate();
+				v0.position(0);
+				t.append(" v0=(").append(fmt(v0.getFloat(0))).append(',').append(fmt(v0.getFloat(4))).append(',')
+						.append(fmt(v0.getFloat(8))).append(") uv=(").append(fmt(v0.getFloat(12))).append(',')
+						.append(fmt(v0.getFloat(16))).append(") rgba=(")
+						.append(v0.get(20) & 0xFF).append(',').append(v0.get(21) & 0xFF).append(',')
+						.append(v0.get(22) & 0xFF).append(',').append(v0.get(23) & 0xFF).append(')');
+				if (extraCount > 0) {
+					t.append(" extras0=");
+					for (int k = 0; k < extraCount * 4; k++) {
+						if (k > 0) t.append(',');
+						t.append(fmt(extras[k]));
+					}
+				}
+			}
+			appendUniformMatrix(t, custom, "u_Projection");
+			appendUniformMatrix(t, custom, "u_Model");
+			glTrace(t.toString());
 		}
 		long address = MemoryUtil.memAddress0(drawVertices);
 		if (extraCount == 0) {
