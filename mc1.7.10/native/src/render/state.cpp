@@ -278,7 +278,9 @@ namespace at {
         state |= static_cast<u64>(colorMaskValue) << key::COLOR_MASK_SHIFT;
         if (colorLogicOp) state |= key::LOGIC_OP | (
                               static_cast<u64>((logicOpMode - gl::CLEAR) & 15) << key::LOGIC_OP_SHIFT);
-        if (flatShading) state |= key::FLAT;
+        // luka: with colour writes off the shade model cannot change the picture; leaving FLAT out keeps the
+        // colour-mask-0 flat pipeline (depth-only passes over tessellator geometry) off NVIDIA's compiler crash
+        if (flatShading && colorMaskValue != 0) state |= key::FLAT;
         if (!alphaTest) state |= key::NO_DISCARD;
         if (blendMax) state |= key::BLEND_MAX;
         state |= static_cast<u64>(programKind & 3) << key::PROGRAM_SHIFT;
