@@ -30,13 +30,16 @@ public final class GLCompat {
 	private static boolean uniTraceStarted;
 	private static int uniTraceLines;
 
+	private static final java.util.HashSet<String> UNI_SEEN = new java.util.HashSet<>();
+
 	private static synchronized void uniTrace(String line) {
 		try {
 			if (!uniTraceStarted) {
 				uniTraceStarted = true;
 				java.nio.file.Files.writeString(java.nio.file.Paths.get("D:/Temp/astatine-uni.log"), "");
 			}
-			if (uniTraceLines >= 400) return;
+			if (uniTraceLines >= 800) return;
+			if (!UNI_SEEN.add(line)) return;
 			uniTraceLines++;
 			java.nio.file.Files.writeString(java.nio.file.Paths.get("D:/Temp/astatine-uni.log"), line + "\n",
 					java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
@@ -279,6 +282,7 @@ public final class GLCompat {
 	}
 
 	public static void glTranslated(double x, double y, double z) {
+		uniTrace("translate " + fmt((float) x) + "," + fmt((float) y) + "," + fmt((float) z));
 		GL.translate((float) x, (float) y, (float) z);
 	}
 
@@ -288,6 +292,7 @@ public final class GLCompat {
 	}
 
 	public static void glScaled(double x, double y, double z) {
+		uniTrace("scale " + fmt((float) x) + "," + fmt((float) y) + "," + fmt((float) z));
 		GL.scale((float) x, (float) y, (float) z);
 	}
 
@@ -300,6 +305,7 @@ public final class GLCompat {
 	}
 
 	public static void glOrtho(double left, double right, double bottom, double top, double near, double far) {
+		uniTrace("ortho " + fmt((float) left) + "," + fmt((float) right) + "," + fmt((float) bottom) + "," + fmt((float) top));
 		GL.ortho((float) left, (float) right, (float) bottom, (float) top, (float) near, (float) far);
 	}
 
@@ -388,6 +394,12 @@ public final class GLCompat {
 	}
 
 	public static int glGetInteger(int name) {
+		int result = glGetIntegerRaw(name);
+		uniTrace("getInt 0x" + Integer.toHexString(name) + " -> " + result);
+		return result;
+	}
+
+	private static int glGetIntegerRaw(int name) {
 		switch (name) {
 			case 0x8CA6: // GL_FRAMEBUFFER_BINDING / GL_DRAW_FRAMEBUFFER_BINDING
 				return currentFramebufferId();
@@ -435,6 +447,9 @@ public final class GLCompat {
 	public static void glGetInteger(int name, IntBuffer destination) {
 		if (name == 0x0BA2) { // GL_VIEWPORT
 			GLState.readViewport(MemoryUtil.memAddress(destination));
+			int at = destination.position();
+			uniTrace("getViewport " + destination.get(at) + "," + destination.get(at + 1) + "," + destination.get(at + 2)
+					+ "," + destination.get(at + 3));
 		} else {
 			destination.put(destination.position(), glGetInteger(name));
 		}
@@ -463,8 +478,11 @@ public final class GLCompat {
 	}
 
 	public static float glGetFloat(int name) {
-		if (name == 0x0BC2) return GL.alphaReferenceValue(); // GL_ALPHA_TEST_REF
-		return name == 0x0B21 ? GL.lineWidthValue() : 0f;
+		float result;
+		if (name == 0x0BC2) result = GL.alphaReferenceValue(); // GL_ALPHA_TEST_REF
+		else result = name == 0x0B21 ? GL.lineWidthValue() : 0f;
+		uniTrace("getFloat 0x" + Integer.toHexString(name) + " -> " + fmt(result));
+		return result;
 	}
 
 	public static void glGetFloat(int name, FloatBuffer destination) {
@@ -473,6 +491,12 @@ public final class GLCompat {
 			case 0x0BA7: // GL_PROJECTION_MATRIX
 			case 0x0BA8: // GL_TEXTURE_MATRIX
 				GLState.readMatrix(name, MemoryUtil.memAddress(destination));
+				{
+					FloatBuffer m = destination.duplicate();
+					if (m.remaining() >= 16) uniTrace("getMatrix 0x" + Integer.toHexString(name) + " " + fmt(m.get(m.position()))
+							+ "," + fmt(m.get(m.position() + 5)) + "," + fmt(m.get(m.position() + 12)) + ","
+							+ fmt(m.get(m.position() + 13)));
+				}
 				break;
 			case 0x0B00: { // GL_CURRENT_COLOR
 				int at = destination.position();
