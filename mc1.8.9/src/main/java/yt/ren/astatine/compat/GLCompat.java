@@ -24,6 +24,8 @@ import yt.ren.astatine.shaderpack.WorldDraws;
  * <p>Everything here runs on the game thread, the same thread that writes the renderer's command stream.
  */
 public final class GLCompat {
+	// luka: per-call and per-vertex trace strings are diagnostics only; off in release
+	private static final boolean TRACE = false;
 	private static final int STRIDE = 28;
 
 	// Rolling trace of the last 500 lines of the generic vertex path (D:/Temp/astatine-gltrace.log).
@@ -106,7 +108,7 @@ public final class GLCompat {
 		if (capability != 0x0BE2 && capability != 0x0B71 && capability != 0x0C11 && capability != 0x0B90
 				&& capability != 0x0B44 && capability != 0x0BC0) return;
 		Boolean was = TRACE_CAPS.put(capability, on);
-		if (was == null || was != on) glTrace("cap " + capability + "=" + on);
+		if (was == null || was != on) if (TRACE) glTrace("cap " + capability + "=" + on);
 	}
 
 	public static void glEnable(int capability) {
@@ -158,12 +160,12 @@ public final class GLCompat {
 	}
 
 	public static void glBlendFunc(int source, int destination) {
-		stateTrace("blendFunc " + source + "," + destination);
+		if (TRACE) stateTrace("blendFunc " + source + "," + destination);
 		GL.blendFunc(source, destination, source, destination);
 	}
 
 	public static void glBlendFuncSeparate(int sourceColor, int destinationColor, int sourceAlpha, int destinationAlpha) {
-		stateTrace("blendFuncSeparate " + sourceColor + "," + destinationColor + "," + sourceAlpha + "," + destinationAlpha);
+		if (TRACE) stateTrace("blendFuncSeparate " + sourceColor + "," + destinationColor + "," + sourceAlpha + "," + destinationAlpha);
 		GL.blendFunc(sourceColor, destinationColor, sourceAlpha, destinationAlpha);
 	}
 
@@ -172,7 +174,7 @@ public final class GLCompat {
 	}
 
 	public static void glDepthMask(boolean mask) {
-		if (!mask) stateTrace("depthMask false");
+		if (!mask) if (TRACE) stateTrace("depthMask false");
 		GL.depthMask(mask);
 	}
 
@@ -183,7 +185,7 @@ public final class GLCompat {
 	private static boolean colorMaskR = true, colorMaskG = true, colorMaskB = true, colorMaskA = true;
 
 	public static void glColorMask(boolean red, boolean green, boolean blue, boolean alpha) {
-		stateTrace("colorMask " + red + "," + green + "," + blue + "," + alpha);
+		if (TRACE) stateTrace("colorMask " + red + "," + green + "," + blue + "," + alpha);
 		colorMaskR = red;
 		colorMaskG = green;
 		colorMaskB = blue;
@@ -211,7 +213,7 @@ public final class GLCompat {
 			lastViewportY = y;
 			lastViewportW = width;
 			lastViewportH = height;
-			glTrace("viewport " + x + "," + y + "," + width + "," + height);
+			if (TRACE) glTrace("viewport " + x + "," + y + "," + width + "," + height);
 		}
 		GL.viewport(x, y, width, height);
 	}
@@ -222,7 +224,7 @@ public final class GLCompat {
 			lastScissorY = y;
 			lastScissorW = width;
 			lastScissorH = height;
-			glTrace("scissor " + x + "," + y + "," + width + "," + height);
+			if (TRACE) glTrace("scissor " + x + "," + y + "," + width + "," + height);
 		}
 		GL.scissor(x, y, width, height);
 	}
@@ -234,7 +236,7 @@ public final class GLCompat {
 	private static int lastFboTarget = -1, lastFboId = -1;
 
 	public static void glClear(int mask) {
-		glTrace("clear mask=" + mask + " fbo=" + idOf(boundFbo));
+		if (TRACE) glTrace("clear mask=" + mask + " fbo=" + idOf(boundFbo));
 		GL.clear(mask);
 	}
 
@@ -257,27 +259,27 @@ public final class GLCompat {
 	// ---- current vertex attributes ----
 
 	public static void glColor4f(float red, float green, float blue, float alpha) {
-		if (red != 1f || green != 1f || blue != 1f || alpha != 1f) stateTrace("color4f " + red + "," + green + "," + blue + "," + alpha);
+		if (red != 1f || green != 1f || blue != 1f || alpha != 1f) if (TRACE) stateTrace("color4f " + red + "," + green + "," + blue + "," + alpha);
 		GL.color(red, green, blue, alpha);
 	}
 
 	public static void glColor3f(float red, float green, float blue) {
-		if (red != 1f || green != 1f || blue != 1f) stateTrace("color3f " + red + "," + green + "," + blue);
+		if (red != 1f || green != 1f || blue != 1f) if (TRACE) stateTrace("color3f " + red + "," + green + "," + blue);
 		GL.color(red, green, blue, 1f);
 	}
 
 	public static void glColor4d(double red, double green, double blue, double alpha) {
-		if (red != 1.0 || green != 1.0 || blue != 1.0 || alpha != 1.0) stateTrace("color4d " + red + "," + green + "," + blue + "," + alpha);
+		if (red != 1.0 || green != 1.0 || blue != 1.0 || alpha != 1.0) if (TRACE) stateTrace("color4d " + red + "," + green + "," + blue + "," + alpha);
 		GL.color((float) red, (float) green, (float) blue, (float) alpha);
 	}
 
 	public static void glColor3d(double red, double green, double blue) {
-		if (red != 1.0 || green != 1.0 || blue != 1.0) stateTrace("color3d " + red + "," + green + "," + blue);
+		if (red != 1.0 || green != 1.0 || blue != 1.0) if (TRACE) stateTrace("color3d " + red + "," + green + "," + blue);
 		GL.color((float) red, (float) green, (float) blue, 1f);
 	}
 
 	public static void glColor4ub(byte red, byte green, byte blue, byte alpha) {
-		stateTrace("color4ub " + (red & 0xFF) + "," + (green & 0xFF) + "," + (blue & 0xFF) + "," + (alpha & 0xFF));
+		if (TRACE) stateTrace("color4ub " + (red & 0xFF) + "," + (green & 0xFF) + "," + (blue & 0xFF) + "," + (alpha & 0xFF));
 		GL.color((red & 255) / 255f, (green & 255) / 255f, (blue & 255) / 255f, (alpha & 255) / 255f);
 	}
 
@@ -302,42 +304,42 @@ public final class GLCompat {
 	// ---- matrices ----
 
 	public static void glMatrixMode(int mode) {
-		uniTrace("matrixMode " + mode);
+		if (TRACE) uniTrace("matrixMode " + mode);
 		GL.matrixMode(mode);
 	}
 
 	public static void glLoadIdentity() {
-		uniTrace("loadIdentity");
+		if (TRACE) uniTrace("loadIdentity");
 		GL.loadIdentity();
 	}
 
 	public static void glPushMatrix() {
-		uniTrace("pushMatrix");
+		if (TRACE) uniTrace("pushMatrix");
 		GL.pushMatrix();
 	}
 
 	public static void glPopMatrix() {
-		uniTrace("popMatrix");
+		if (TRACE) uniTrace("popMatrix");
 		GL.popMatrix();
 	}
 
 	public static void glTranslatef(float x, float y, float z) {
-		uniTrace("translate " + fmt(x) + "," + fmt(y) + "," + fmt(z));
+		if (TRACE) uniTrace("translate " + fmt(x) + "," + fmt(y) + "," + fmt(z));
 		GL.translate(x, y, z);
 	}
 
 	public static void glTranslated(double x, double y, double z) {
-		uniTrace("translate " + fmt((float) x) + "," + fmt((float) y) + "," + fmt((float) z));
+		if (TRACE) uniTrace("translate " + fmt((float) x) + "," + fmt((float) y) + "," + fmt((float) z));
 		GL.translate((float) x, (float) y, (float) z);
 	}
 
 	public static void glScalef(float x, float y, float z) {
-		uniTrace("scale " + fmt(x) + "," + fmt(y) + "," + fmt(z));
+		if (TRACE) uniTrace("scale " + fmt(x) + "," + fmt(y) + "," + fmt(z));
 		GL.scale(x, y, z);
 	}
 
 	public static void glScaled(double x, double y, double z) {
-		uniTrace("scale " + fmt((float) x) + "," + fmt((float) y) + "," + fmt((float) z));
+		if (TRACE) uniTrace("scale " + fmt((float) x) + "," + fmt((float) y) + "," + fmt((float) z));
 		GL.scale((float) x, (float) y, (float) z);
 	}
 
@@ -350,13 +352,13 @@ public final class GLCompat {
 	}
 
 	public static void glOrtho(double left, double right, double bottom, double top, double near, double far) {
-		uniTrace("ortho " + fmt((float) left) + "," + fmt((float) right) + "," + fmt((float) bottom) + "," + fmt((float) top));
+		if (TRACE) uniTrace("ortho " + fmt((float) left) + "," + fmt((float) right) + "," + fmt((float) bottom) + "," + fmt((float) top));
 		GL.ortho((float) left, (float) right, (float) bottom, (float) top, (float) near, (float) far);
 	}
 
 	public static void glMultMatrix(FloatBuffer matrix) {
 		FloatBuffer m = matrix.duplicate();
-		if (m.remaining() >= 16) uniTrace("multMatrix " + fmt(m.get(m.position())) + "," + fmt(m.get(m.position() + 5)) + ","
+		if (m.remaining() >= 16) if (TRACE) uniTrace("multMatrix " + fmt(m.get(m.position())) + "," + fmt(m.get(m.position() + 5)) + ","
 				+ fmt(m.get(m.position() + 12)) + "," + fmt(m.get(m.position() + 13)));
 		GL.multMatrix(MemoryUtil.memAddress(matrix));
 	}
@@ -440,7 +442,7 @@ public final class GLCompat {
 
 	public static int glGetInteger(int name) {
 		int result = glGetIntegerRaw(name);
-		uniTrace("getInt 0x" + Integer.toHexString(name) + " -> " + result);
+		if (TRACE) uniTrace("getInt 0x" + Integer.toHexString(name) + " -> " + result);
 		return result;
 	}
 
@@ -497,7 +499,7 @@ public final class GLCompat {
 		if (name == 0x0BA2) { // GL_VIEWPORT
 			GLState.readViewport(MemoryUtil.memAddress(destination));
 			int at = destination.position();
-			uniTrace("getViewport " + destination.get(at) + "," + destination.get(at + 1) + "," + destination.get(at + 2)
+			if (TRACE) uniTrace("getViewport " + destination.get(at) + "," + destination.get(at + 1) + "," + destination.get(at + 2)
 					+ "," + destination.get(at + 3));
 		} else if (name == 0x0C23) { // GL_COLOR_WRITEMASK: four separate booleans
 			int at = destination.position();
@@ -537,7 +539,7 @@ public final class GLCompat {
 		float result;
 		if (name == 0x0BC2) result = GL.alphaReferenceValue(); // GL_ALPHA_TEST_REF
 		else result = name == 0x0B21 ? GL.lineWidthValue() : 0f;
-		uniTrace("getFloat 0x" + Integer.toHexString(name) + " -> " + fmt(result));
+		if (TRACE) uniTrace("getFloat 0x" + Integer.toHexString(name) + " -> " + fmt(result));
 		return result;
 	}
 
@@ -549,7 +551,7 @@ public final class GLCompat {
 				GLState.readMatrix(name, MemoryUtil.memAddress(destination));
 				{
 					FloatBuffer m = destination.duplicate();
-					if (m.remaining() >= 16) uniTrace("getMatrix 0x" + Integer.toHexString(name) + " " + fmt(m.get(m.position()))
+					if (m.remaining() >= 16) if (TRACE) uniTrace("getMatrix 0x" + Integer.toHexString(name) + " " + fmt(m.get(m.position()))
 							+ "," + fmt(m.get(m.position() + 5)) + "," + fmt(m.get(m.position() + 12)) + ","
 							+ fmt(m.get(m.position() + 13)));
 				}
@@ -895,7 +897,7 @@ public final class GLCompat {
 	public static int glGenFramebuffers() {
 		int id = nextFramebuffer++;
 		FRAMEBUFFERS.put(id, new Fbo());
-		fboTrace("gen fbo=" + id);
+		if (TRACE) fboTrace("gen fbo=" + id);
 		return id;
 	}
 
@@ -976,7 +978,7 @@ public final class GLCompat {
 		if (target != lastFboTarget || id != lastFboId) {
 			lastFboTarget = target;
 			lastFboId = id;
-			glTrace("fbo target=" + target + " id=" + id);
+			if (TRACE) glTrace("fbo target=" + target + " id=" + id);
 		}
 		materialize(boundFbo);
 		materialize(readFbo);
@@ -1013,7 +1015,7 @@ public final class GLCompat {
 	public static void glFramebufferTexture2D(int target, int attachment, int textureTarget, int texture, int level) {
 		Fbo fbo = target == READ_FRAMEBUFFER ? readFbo : boundFbo;
 		Tex tex = TEXTURES.get(texture);
-		fboTrace("attachTex fbo=" + (fbo == null ? -1 : idOf(fbo)) + " attach=" + attachment + " tex=" + texture
+		if (TRACE) fboTrace("attachTex fbo=" + (fbo == null ? -1 : idOf(fbo)) + " attach=" + attachment + " tex=" + texture
 				+ " size=" + (tex == null ? -1 : tex.width) + "x" + (tex == null ? -1 : tex.height) + " level=" + level);
 		if (fbo != null && attachment == 0x8CE0) { // GL_COLOR_ATTACHMENT0
 			fbo.color = texture;
@@ -1025,7 +1027,7 @@ public final class GLCompat {
 	public static void glFramebufferRenderbuffer(int target, int attachment, int renderbufferTarget, int renderbuffer) {
 		Fbo fbo = target == READ_FRAMEBUFFER ? readFbo : boundFbo;
 		Renderbuffer storage = RENDERBUFFERS.get(renderbuffer);
-		fboTrace("attachRb fbo=" + (fbo == null ? -1 : idOf(fbo)) + " attach=" + attachment + " rb=" + renderbuffer
+		if (TRACE) fboTrace("attachRb fbo=" + (fbo == null ? -1 : idOf(fbo)) + " attach=" + attachment + " rb=" + renderbuffer
 				+ " size=" + (storage == null ? -1 : storage.width()) + "x" + (storage == null ? -1 : storage.height()));
 		if (fbo == null) return;
 		fbo.failed = false;
@@ -1045,7 +1047,7 @@ public final class GLCompat {
 	}
 
 	public static void glRenderbufferStorage(int target, int format, int width, int height) {
-		fboTrace("rbStorage rb=" + boundRenderbuffer + " format=" + format + " size=" + width + "x" + height);
+		if (TRACE) fboTrace("rbStorage rb=" + boundRenderbuffer + " format=" + format + " size=" + width + "x" + height);
 		if (boundRenderbuffer != 0) RENDERBUFFERS.put(boundRenderbuffer, new Renderbuffer(width, height, format));
 	}
 
@@ -1057,7 +1059,7 @@ public final class GLCompat {
 	public static int glCheckFramebufferStatus(int target) {
 		Fbo fbo = target == READ_FRAMEBUFFER ? readFbo : boundFbo;
 		int status = checkFramebufferStatus(target, fbo);
-		fboTrace("checkStatus fbo=" + (fbo == null ? -1 : idOf(fbo)) + " -> " + status);
+		if (TRACE) fboTrace("checkStatus fbo=" + (fbo == null ? -1 : idOf(fbo)) + " -> " + status);
 		return status;
 	}
 
@@ -1138,7 +1140,7 @@ public final class GLCompat {
 	// luka: glBlitFramebuffer, colour only, from the read framebuffer to the draw framebuffer
 	public static void glBlitFramebuffer(int sourceX0, int sourceY0, int sourceX1, int sourceY1, int destinationX0,
 			int destinationY0, int destinationX1, int destinationY1, int mask, int filter) {
-		fboTrace("blit srcFbo=" + idOf(readFbo) + " dstFbo=" + idOf(boundFbo) + " src=" + sourceX0 + "," + sourceY0 + ","
+		if (TRACE) fboTrace("blit srcFbo=" + idOf(readFbo) + " dstFbo=" + idOf(boundFbo) + " src=" + sourceX0 + "," + sourceY0 + ","
 				+ sourceX1 + "," + sourceY1 + " dst=" + destinationX0 + "," + destinationY0 + "," + destinationX1 + ","
 				+ destinationY1 + " mask=" + mask + " filter=" + filter);
 		if ((mask & 0x4000) == 0 || !blitAvailable) return; // GL_COLOR_BUFFER_BIT
@@ -1290,7 +1292,7 @@ public final class GLCompat {
 		byte[] copy = new byte[data.remaining()];
 		data.get(copy);
 		VBO_BUFFERS.put(id, copy);
-		glTrace("bufData target=" + target + " id=" + id + " bytes=" + copy.length);
+		if (TRACE) glTrace("bufData target=" + target + " id=" + id + " bytes=" + copy.length);
 	}
 
 	private static void storeBufferPatch(int target, long offset, ByteBuffer data) {
@@ -1300,7 +1302,7 @@ public final class GLCompat {
 		if (bytes == null) return;
 		int at = (int) offset;
 		int length = Math.min(data.remaining(), Math.max(0, bytes.length - at));
-		glTrace("bufSub target=" + target + " id=" + id + " off=" + offset + " len=" + data.remaining() + " cap=" + bytes.length);
+		if (TRACE) glTrace("bufSub target=" + target + " id=" + id + " off=" + offset + " len=" + data.remaining() + " cap=" + bytes.length);
 		if (at < 0 || length <= 0) return;
 		data.get(bytes, at, length);
 	}
@@ -1312,7 +1314,7 @@ public final class GLCompat {
 			int id = vboId(target);
 			if (id != 0) {
 				VBO_BUFFERS.put(id, new byte[(int) Math.max(0, Math.min(size, 64L << 20))]);
-				glTrace("bufAlloc target=" + target + " id=" + id + " size=" + size);
+				if (TRACE) glTrace("bufAlloc target=" + target + " id=" + id + " size=" + size);
 			}
 		}
 	}
@@ -1344,7 +1346,7 @@ public final class GLCompat {
 		d.get(b);
 		StringBuilder hex = new StringBuilder();
 		for (byte value : b) hex.append(String.format("%02x", value & 0xFF));
-		glTrace("sub[" + kind + " order=" + order + "] tgt=" + target + " off=" + offset + " avail=" + copy.remaining()
+		if (TRACE) glTrace("sub[" + kind + " order=" + order + "] tgt=" + target + " off=" + offset + " avail=" + copy.remaining()
 				+ " head=" + hex);
 	}
 
@@ -1539,7 +1541,7 @@ public final class GLCompat {
 	public static void glBindAttribLocation(int program, int index, CharSequence name) {
 		if (name == null) return;
 		String text = name.toString();
-		glTrace("bindAttrib prog=" + program + " index=" + index + " name=" + text);
+		if (TRACE) glTrace("bindAttrib prog=" + program + " index=" + index + " name=" + text);
 		PROGRAM_ATTRIBS.computeIfAbsent(program, k -> new HashMap<>()).put(text, index);
 		CustomProgram custom = CUSTOM_PROGRAMS.get(program);
 		if (custom != null) custom.bindAttribLocation(text, index);
@@ -1610,7 +1612,7 @@ public final class GLCompat {
 			try {
 				CustomProgram linked = CustomProgram.link(vertex, fragment, PROGRAM_ATTRIBS.get(program));
 				CUSTOM_PROGRAMS.put(program, linked);
-				glTrace("link prog=" + program + " native=" + linked.id + " slots=" + linked.uniformSlots
+				if (TRACE) glTrace("link prog=" + program + " native=" + linked.id + " slots=" + linked.uniformSlots
 						+ " extras=" + linked.extraCount + " " + linked.attributeSummary());
 				PROGRAM_LOG.info("GLSL program {} runs as Vulkan program {} (uniforms {})", program, linked.id, linked.uniformNames());
 			} catch (CustomProgram.LinkException failure) {
@@ -1657,7 +1659,7 @@ public final class GLCompat {
 	public static void glUseProgram(int program) {
 		if (program != currentProgram) {
 			CustomProgram bound = CUSTOM_PROGRAMS.get(program);
-			glTrace("useProgram " + program + " custom=" + (bound != null ? bound.id : 0));
+			if (TRACE) glTrace("useProgram " + program + " custom=" + (bound != null ? bound.id : 0));
 		}
 		currentProgram = program;
 		CustomProgram custom = CUSTOM_PROGRAMS.get(program);
@@ -1682,8 +1684,8 @@ public final class GLCompat {
 		CustomProgram custom = CUSTOM_PROGRAMS.get(program);
 		if (custom != null) {
 			int slot = custom.location(text);
-			uniTrace("getUni prog=" + program + " native=" + custom.id + " name=" + text + " slot=" + slot);
-			glTrace("getUni prog=" + program + " native=" + custom.id + " name=" + text + " slot=" + slot);
+			if (TRACE) uniTrace("getUni prog=" + program + " native=" + custom.id + " name=" + text + " slot=" + slot);
+			if (TRACE) glTrace("getUni prog=" + program + " native=" + custom.id + " name=" + text + " slot=" + slot);
 			return slot;
 		}
 		if (text.equals("weight") || text.equals("resolution")) return LOCATION_FIRST;
@@ -1779,7 +1781,7 @@ public final class GLCompat {
 			int t = transpose ? 1 : 0;
 			float tx = transpose ? copy[3] : copy[12];
 			float ty = transpose ? copy[7] : copy[13];
-			glTrace("mat loc=" + location + " tr=" + t + " n=" + copy.length + " sx=" + fmt(copy[0]) + " sy="
+			if (TRACE) glTrace("mat loc=" + location + " tr=" + t + " n=" + copy.length + " sx=" + fmt(copy[0]) + " sy="
 					+ fmt(copy[5]) + " tx=" + fmt(tx) + " ty=" + fmt(ty) + " u=" + fmt(copy[12]) + " v=" + fmt(copy[13])
 					+ " w=" + fmt(copy[15]));
 		}
@@ -1868,7 +1870,7 @@ public final class GLCompat {
 	}
 
 	public static void glBindVertexArray(int array) {
-		glTrace("bindVao=" + array);
+		if (TRACE) glTrace("bindVao=" + array);
 		boundVao = array;
 	}
 
@@ -1897,7 +1899,7 @@ public final class GLCompat {
 		a.buffer = boundArrayBuffer;
 		a.offset = pointer;
 		a.client = null;
-		glTrace("attribPtr vao=" + boundVao + " idx=" + index + " size=" + size + " type=" + type + " norm=" + normalized
+		if (TRACE) glTrace("attribPtr vao=" + boundVao + " idx=" + index + " size=" + size + " type=" + type + " norm=" + normalized
 				+ " stride=" + stride + " off=" + pointer + " buf=" + boundArrayBuffer);
 	}
 
@@ -1910,7 +1912,7 @@ public final class GLCompat {
 		a.buffer = 0;
 		a.offset = 0;
 		a.client = client == null ? null : client.duplicate();
-		glTrace("attribPtrClient vao=" + boundVao + " idx=" + index + " size=" + size + " type=" + type + " norm=" + normalized
+		if (TRACE) glTrace("attribPtrClient vao=" + boundVao + " idx=" + index + " size=" + size + " type=" + type + " norm=" + normalized
 				+ " stride=" + stride + " bytes=" + (client == null ? -1 : client.remaining()));
 	}
 
@@ -2003,7 +2005,7 @@ public final class GLCompat {
 				t.append(indices[i]);
 			}
 		}
-		glTrace(t.toString());
+		if (TRACE) glTrace(t.toString());
 	}
 
 	public static void glDrawElements(int mode, int count, int type, long offset) {
@@ -2274,7 +2276,7 @@ public final class GLCompat {
 			for (int e = 0; e < extraCount; e++) appendAttribTrace(t, vao, extraLoc[e]);
 			if (drawn > 1) {
 				float sx = drawVertices.getFloat(0), sy = drawVertices.getFloat(4);
-				if (Math.abs(sx) < 220f && Math.abs(sy) < 360f) stackTraceOnce(custom.id, count, fmt(sx) + "," + fmt(sy));
+				if (Math.abs(sx) < 220f && Math.abs(sy) < 360f) if (TRACE) stackTraceOnce(custom.id, count, fmt(sx) + "," + fmt(sy));
 			}
 			if (drawn > 0) {
 				t.append(" v0=(").append(fmt(drawVertices.getFloat(0))).append(',').append(fmt(drawVertices.getFloat(4))).append(',')
@@ -2293,7 +2295,7 @@ public final class GLCompat {
 			appendUniformMatrix(t, custom, "u_Projection");
 			appendUniformMatrix(t, custom, "u_View");
 			appendUniformMatrix(t, custom, "u_Model");
-			glTrace(t.toString());
+			if (TRACE) glTrace(t.toString());
 		}
 		long address = MemoryUtil.memAddress0(drawVertices);
 		if (extraCount == 0) {
