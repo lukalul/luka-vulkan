@@ -107,6 +107,15 @@ namespace {
 
     int g_unpackRowLength, g_unpackSkipRows, g_unpackSkipPixels, g_unpackAlignment = 4;
 
+    // GLAD2 for a GL 3.0+ context insists on glGetStringi and a non-empty GL_NUM_EXTENSIONS list.
+    static const char *const kExtensions[] = { "GL_EXT_texture_filter_anisotropic" };
+    static const unsigned kExtensionCount = sizeof kExtensions / sizeof kExtensions[0];
+
+    const unsigned char *glGetStringi(unsigned name, unsigned index) {
+        if (name != 0x1F03 || index >= kExtensionCount) return nullptr;
+        return (const unsigned char *) kExtensions[index];
+    }
+
     long long texImage(int which, int target, int level, int internalFormat, int width, int height, int border,
                        int format, int type, int x, int y, const void *pixels) {
         JNIEnv *env = jniEnv();
@@ -206,8 +215,12 @@ namespace {
         }
     }
     void glGetIntegerv(unsigned p, int *out) {
-        JNIEnv *env = jniEnv();
         if (!out) return;
+        if (p == 0x821D) { // GL_NUM_EXTENSIONS
+            *out = (int) kExtensionCount;
+            return;
+        }
+        JNIEnv *env = jniEnv();
         jbyteArray data = nullptr;
         if (env) data = env->NewByteArray(64);
         long long count = op(41, p, 0, 0, 0, 0, 0, 0, 0, data);
@@ -408,7 +421,7 @@ namespace {
         E(glGetAttribLocation), E(glGenerateMipmap), E(glStencilFunc), E(glStencilOp), E(glStencilMask),
         E(glStencilFuncSeparate), E(glStencilOpSeparate), E(glBegin), E(glEnd), E(glVertex2f), E(glVertex3f),
         E(glVertex2d), E(glVertex3d), E(glVertex2i), E(glVertex3i), E(glDeleteShader), E(glDeleteProgram),
-        E(glDetachShader), E(glGenFramebuffers), E(glBindFramebuffer), E(glDeleteFramebuffers),
+        E(glDetachShader), E(glGetStringi), E(glGenFramebuffers), E(glBindFramebuffer), E(glDeleteFramebuffers),
         E(glFramebufferTexture2D), E(glCheckFramebufferStatus), E(glGenRenderbuffers), E(glBindRenderbuffer),
         E(glRenderbufferStorage), E(glFramebufferRenderbuffer), E(glDeleteRenderbuffers),
     };
