@@ -12,6 +12,22 @@ object GLCapabilities {
         "GL_ARB_framebuffer_object", "GL_ARB_vertex_buffer_object", "GL_NV_fog_distance",
     )
 
+    private val glContextThreadLocal: ThreadLocal<ContextCapabilities>? by lazy {
+        runCatching {
+            val field = Class.forName("org.lwjgl.opengl.GLContext").getDeclaredField("current_capabilities")
+            field.isAccessible = true
+            @Suppress("UNCHECKED_CAST")
+            field.get(null) as ThreadLocal<ContextCapabilities>
+        }.getOrNull()
+    }
+
+    /** luka: mods that call lwjgl2 GLContext.getCapabilities() themselves (not through vanilla classes) get the same capabilities as the game */
+    @JvmStatic
+    fun installForThread() {
+        val tl = glContextThreadLocal ?: return
+        if (tl.get() == null) tl.set(capabilities)
+    }
+
     @JvmStatic
     val capabilities: ContextCapabilities by lazy {
         val capabilities = Memory.UNSAFE.allocateInstance(ContextCapabilities::class.java) as ContextCapabilities
@@ -21,8 +37,14 @@ object GLCapabilities {
         capabilities
     }
 
+    init {
+        runCatching { installForThread() }
+    }
+
     @JvmStatic
-    fun string(name: Int): String = when (name) {
+    fun string(name: Int): String {
+        installForThread()
+        return when (name) {
         GL_VENDOR -> when (Native.vendorId()) {
             0x10DE -> "NVIDIA Corporation"
             0x1002 -> "ATI Technologies Inc."
@@ -31,8 +53,12 @@ object GLCapabilities {
         }
 
         GL_RENDERER -> Native.deviceName()
-        GL_VERSION -> "4.6.0 (Astatine)"
+        GL_VERSION -> {
+            val version = Native.apiVersion()
+            "Vulkan ${version ushr 22}.${(version ushr 12) and 0x3FF}.${version and 0xFFF} (Astatine)"
+        }
 
         else -> ""
+        }
     }
 }
