@@ -11,6 +11,10 @@ import yt.ren.astatine.window.VulkanSurface
 
 class Astatine : PreLaunchEntrypoint {
     override fun onPreLaunch() {
+        // compat host: legacy-name bridge for overlay modules on Windows (inert until an overlay registers)
+        if (System.getProperty("os.name", "").lowercase().contains("win")) {
+            yt.ren.astatine.compat.host.CompatHost.install()
+        }
         // shader packs (Iris) reach the renderer through this device; it is only created when Iris starts
         RenderSystem.setDeviceFactory { FrontendGpuDevice(AstatineDevice.get()) }
 

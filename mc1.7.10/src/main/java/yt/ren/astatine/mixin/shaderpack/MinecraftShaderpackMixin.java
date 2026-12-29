@@ -12,6 +12,20 @@ import yt.ren.astatine.shaderpack.Shaderpacks;
 /** 1.8.9's MinecraftMixin shader pack hooks (start, key bindings, dimension changes) on 1.7.10's Minecraft. */
 @Mixin(Minecraft.class)
 public abstract class MinecraftShaderpackMixin {
+	@Inject(method = "init", at = @At("HEAD"))
+	private void astatine$wrapGameThread(CallbackInfo callback) {
+		if (yt.ren.astatine.compat.host.CompatHost.isInstalled()) {
+			yt.ren.astatine.compat.host.CompatHost.wrapGameThread();
+		}
+	}
+
+	@Inject(method = "tick", at = @At("HEAD"))
+	private void astatine$legacyDisplayTick(CallbackInfo callback) {
+		if (yt.ren.astatine.compat.host.CompatHost.isInstalled()) {
+			yt.ren.astatine.compat.host.LegacyDisplay.tickSync();
+		}
+	}
+
 	@Inject(method = "init", at = @At("TAIL"))
 	private void astatine$loadShaderpack(CallbackInfo callback) {
 		Shaderpacks.load();
