@@ -2096,6 +2096,37 @@ public final class GLCompat {
 				.append(a.client != null ? a.client.remaining() : -1).append(",en=").append(a.enabled).append('}');
 	}
 
+
+	private static boolean stackTraceStarted;
+	private static final java.util.HashSet<String> STACK_SEEN = new java.util.HashSet<>();
+
+	private static synchronized void stackTraceOnce(int prog, int count, String v0) {
+		try {
+			if (!stackTraceStarted) {
+				stackTraceStarted = true;
+				java.nio.file.Files.writeString(java.nio.file.Paths.get("D:/Temp/astatine-stack.log"), "");
+			}
+			if (STACK_SEEN.size() >= 14) return;
+			String key = prog + ":" + count;
+			if (!STACK_SEEN.add(key)) return;
+			StackTraceElement[] st = Thread.currentThread().getStackTrace();
+			StringBuilder sb = new StringBuilder();
+			sb.append("==== prog=").append(prog).append(" count=").append(count).append(" v0=").append(v0).append("\n");
+			int shown = 0;
+			for (StackTraceElement e : st) {
+				String c = e.getClassName();
+				if (c.startsWith("java.") || c.startsWith("jdk.") || c.startsWith("sun.")) continue;
+				if (c.startsWith("yt.ren.astatine.compat.")) continue;
+				sb.append("  ").append(c).append('.').append(e.getMethodName()).append("(").append(e.getFileName()).append(':')
+						.append(e.getLineNumber()).append(")\n");
+				if (++shown >= 24) break;
+			}
+			java.nio.file.Files.writeString(java.nio.file.Paths.get("D:/Temp/astatine-stack.log"), sb.toString(),
+					java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
+		} catch (Throwable ignored) {
+		}
+	}
+
 	private static void appendUniformMatrix(StringBuilder t, CustomProgram custom, String name) {
 		int slot = custom.location(name);
 		if (slot < 0 || slot * 4 + 16 > custom.words.length) return;
@@ -2185,6 +2216,10 @@ public final class GLCompat {
 			appendAttribTrace(t, vao, colorLoc);
 			appendAttribTrace(t, vao, uvLoc);
 			for (int e = 0; e < extraCount; e++) appendAttribTrace(t, vao, extraLoc[e]);
+			if (drawn > 1) {
+				float sx = drawVertices.getFloat(0), sy = drawVertices.getFloat(4);
+				if (Math.abs(sx) < 220f && Math.abs(sy) < 360f) stackTraceOnce(custom.id, count, fmt(sx) + "," + fmt(sy));
+			}
 			if (drawn > 0) {
 				t.append(" v0=(").append(fmt(drawVertices.getFloat(0))).append(',').append(fmt(drawVertices.getFloat(4))).append(',')
 						.append(fmt(drawVertices.getFloat(8))).append(") uv=(").append(fmt(drawVertices.getFloat(12))).append(',')
