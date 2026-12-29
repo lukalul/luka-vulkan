@@ -27,6 +27,20 @@ public final class GLCompat {
 	private static final int STRIDE = 28;
 
 	// Rolling trace of the last 500 lines of the generic vertex path (D:/Temp/astatine-gltrace.log).
+	private static boolean fboTraceStarted;
+
+	private static synchronized void fboTrace(String line) {
+		try {
+			if (!fboTraceStarted) {
+				fboTraceStarted = true;
+				java.nio.file.Files.writeString(java.nio.file.Paths.get("D:/Temp/astatine-fbo.log"), "");
+			}
+			java.nio.file.Files.writeString(java.nio.file.Paths.get("D:/Temp/astatine-fbo.log"), line + "\n",
+					java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
+		} catch (Throwable ignored) {
+		}
+	}
+
 	private static final int GL_TRACE_MAX = 1200;
 	private static final java.util.ArrayList<String> GL_TRACE = new java.util.ArrayList<>();
 	private static long glTraceFlushed;
@@ -160,7 +174,7 @@ public final class GLCompat {
 	private static int lastFboTarget = -1, lastFboId = -1;
 
 	public static void glClear(int mask) {
-		glTrace("clear mask=" + mask);
+		glTrace("clear mask=" + mask + " fbo=" + idOf(boundFbo));
 		GL.clear(mask);
 	}
 
@@ -775,6 +789,7 @@ public final class GLCompat {
 	public static int glGenFramebuffers() {
 		int id = nextFramebuffer++;
 		FRAMEBUFFERS.put(id, new Fbo());
+		fboTrace("gen fbo=" + id);
 		return id;
 	}
 
@@ -891,6 +906,9 @@ public final class GLCompat {
 
 	public static void glFramebufferTexture2D(int target, int attachment, int textureTarget, int texture, int level) {
 		Fbo fbo = target == READ_FRAMEBUFFER ? readFbo : boundFbo;
+		Tex tex = TEXTURES.get(texture);
+		fboTrace("attachTex fbo=" + (fbo == null ? -1 : idOf(fbo)) + " attach=" + attachment + " tex=" + texture
+				+ " size=" + (tex == null ? -1 : tex.width) + "x" + (tex == null ? -1 : tex.height) + " level=" + level);
 		if (fbo != null && attachment == 0x8CE0) { // GL_COLOR_ATTACHMENT0
 			fbo.color = texture;
 			fbo.colorRenderbuffer = 0;
@@ -900,6 +918,9 @@ public final class GLCompat {
 
 	public static void glFramebufferRenderbuffer(int target, int attachment, int renderbufferTarget, int renderbuffer) {
 		Fbo fbo = target == READ_FRAMEBUFFER ? readFbo : boundFbo;
+		Renderbuffer storage = RENDERBUFFERS.get(renderbuffer);
+		fboTrace("attachRb fbo=" + (fbo == null ? -1 : idOf(fbo)) + " attach=" + attachment + " rb=" + renderbuffer
+				+ " size=" + (storage == null ? -1 : storage.width()) + "x" + (storage == null ? -1 : storage.height()));
 		if (fbo == null) return;
 		fbo.failed = false;
 		if (attachment == 0x8D00 || attachment == 0x821A) fbo.depth = true; // depth or depth-stencil
@@ -918,6 +939,7 @@ public final class GLCompat {
 	}
 
 	public static void glRenderbufferStorage(int target, int format, int width, int height) {
+		fboTrace("rbStorage rb=" + boundRenderbuffer + " format=" + format + " size=" + width + "x" + height);
 		if (boundRenderbuffer != 0) RENDERBUFFERS.put(boundRenderbuffer, new Renderbuffer(width, height, format));
 	}
 
@@ -928,6 +950,12 @@ public final class GLCompat {
 
 	public static int glCheckFramebufferStatus(int target) {
 		Fbo fbo = target == READ_FRAMEBUFFER ? readFbo : boundFbo;
+		int status = checkFramebufferStatus(target, fbo);
+		fboTrace("checkStatus fbo=" + (fbo == null ? -1 : idOf(fbo)) + " -> " + status);
+		return status;
+	}
+
+	private static int checkFramebufferStatus(int target, Fbo fbo) {
 		if (fbo != null) {
 			materialize(fbo);
 			if (fbo.failed) return 0x8CDD; // GL_FRAMEBUFFER_UNSUPPORTED: the renderer could not make it
@@ -1004,6 +1032,9 @@ public final class GLCompat {
 	// luka: glBlitFramebuffer, colour only, from the read framebuffer to the draw framebuffer
 	public static void glBlitFramebuffer(int sourceX0, int sourceY0, int sourceX1, int sourceY1, int destinationX0,
 			int destinationY0, int destinationX1, int destinationY1, int mask, int filter) {
+		fboTrace("blit srcFbo=" + idOf(readFbo) + " dstFbo=" + idOf(boundFbo) + " src=" + sourceX0 + "," + sourceY0 + ","
+				+ sourceX1 + "," + sourceY1 + " dst=" + destinationX0 + "," + destinationY0 + "," + destinationX1 + ","
+				+ destinationY1 + " mask=" + mask + " filter=" + filter);
 		if ((mask & 0x4000) == 0 || !blitAvailable) return; // GL_COLOR_BUFFER_BIT
 		try {
 			Native.framebufferCopy(GL.readFramebufferValue(), GL.framebufferValue(), sourceX0, sourceY0, sourceX1,
