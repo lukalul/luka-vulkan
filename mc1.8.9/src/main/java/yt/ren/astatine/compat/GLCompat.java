@@ -314,26 +314,6 @@ public final class GLCompat {
 		glMultMatrix(matrix);
 	}
 
-	public static void glMatrixMode(int mode) {
-		uniTrace("matrixMode " + mode);
-		GL.matrixMode(mode);
-	}
-
-	public static void glLoadIdentity() {
-		uniTrace("loadIdentity");
-		GL.loadIdentity();
-	}
-
-	public static void glPushMatrix() {
-		uniTrace("pushMatrix");
-		GL.pushMatrix();
-	}
-
-	public static void glPopMatrix() {
-		uniTrace("popMatrix");
-		GL.popMatrix();
-	}
-
 	// ---- textures ----
 
 	public static void glActiveTexture(int unit) {
