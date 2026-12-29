@@ -104,6 +104,9 @@ class SectionBuild(
             if (java and TerrainTables.ENTITY != 0) {
                 val blockEntity = slice.getBlockEntity(pos)
                 if (blockEntity != null) {
+                    // luka: warm the block entity's cached block; a baked one skips the renderer that usually fills it,
+                    // and mods read the field directly (chest ESP looked at closed chests as having no block).
+                    blockEntity.block
                     BakedBlockEntities.resolve(slice, pos, state, blockEntity, baked)
                     if (baked.model >= 0) {
                         Memory.putInt(snapshot + Snapshots.MODELS + index * 4L, baked.model)
