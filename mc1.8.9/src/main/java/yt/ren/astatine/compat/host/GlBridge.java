@@ -539,70 +539,41 @@ public final class GlBridge {
 		fillSlot(vao, 0, sp); fillSlot(vao, 1, st); fillSlot(vao, 2, sc);
 		int posStep = sizeOf(sp.type), texStep = sizeOf(st.type), colStep = sizeOf(sc.type);
 		GLCompat.glBegin(GL_TRIANGLES);
-		for (int index : seq) {
-			float x = 0, y = 0, u = 0, v = 0, r = 1, g = 1, b = 1, a = 1;
-			if (sp.enabled) {
-				int at = (int) sp.offset + index * sp.stride;
-				x = readElem(sp.data, at, sp.type, sp.normalized);
-				if (sp.size > 1) y = readElem(sp.data, at + posStep, sp.type, sp.normalized);
+		// NanoVG strokes (and fill fringes) are triangle strips whose vertex pair spans the ribbon width with
+		// texcoords 0..1; the shader turns that into a per-fragment alpha ramp. Fixed-function colour is linear
+		// between vertices, so rebuild the ribbon across its width where the ramp changes slope.
+		boolean strokeStrip = nvg != null && nvg.type == 0 && mode == GL_TRIANGLE_STRIP && count >= 4 && (count & 1) == 0
+				&& st.enabled && st.size > 1 && Math.abs(readAt(st, order[0], 0) - readAt(st, order[1], 0)) > 1e-4f;
+		if (strokeStrip) {
+			if (nvg.strokeThr <= 0.5f) emitStrokeStrip(nvg, order, count, sp, st);
+		} else {
+			for (int index : seq) {
+				float x = 0, y = 0, u = 0, v = 0, r = 1, g = 1, b = 1, a = 1;
+				if (sp.enabled) {
+					int at = (int) sp.offset + index * sp.stride;
+					x = readElem(sp.data, at, sp.type, sp.normalized);
+					if (sp.size > 1) y = readElem(sp.data, at + posStep, sp.type, sp.normalized);
+				}
+				if (st.enabled) {
+					int at = (int) st.offset + index * st.stride;
+					u = readElem(st.data, at, st.type, st.normalized);
+					if (st.size > 1) v = readElem(st.data, at + texStep, st.type, st.normalized);
+				}
+				if (sc.enabled) {
+					int at = (int) sc.offset + index * sc.stride;
+					r = readElem(sc.data, at, sc.type, sc.normalized);
+					if (sc.size > 1) g = readElem(sc.data, at + colStep, sc.type, sc.normalized);
+					if (sc.size > 2) b = readElem(sc.data, at + 2 * colStep, sc.type, sc.normalized);
+					if (sc.size > 3) a = readElem(sc.data, at + 3 * colStep, sc.type, sc.normalized);
+				}
+				if (nvg == null) {
+					GLCompat.glColor4f(r, g, b, a);
+					GLCompat.glTexCoord2f(u, v);
+					GLCompat.glVertex2f(x, y);
+				} else {
+					emitNvgVertex(nvg, x, y, u, v);
+				}
 			}
-			if (st.enabled) {
-				int at = (int) st.offset + index * st.stride;
-				u = readElem(st.data, at, st.type, st.normalized);
-				if (st.size > 1) v = readElem(st.data, at + texStep, st.type, st.normalized);
-			}
-			if (sc.enabled) {
-				int at = (int) sc.offset + index * sc.stride;
-				r = readElem(sc.data, at, sc.type, sc.normalized);
-				if (sc.size > 1) g = readElem(sc.data, at + colStep, sc.type, sc.normalized);
-				if (sc.size > 2) b = readElem(sc.data, at + 2 * colStep, sc.type, sc.normalized);
-				if (sc.size > 3) a = readElem(sc.data, at + 3 * colStep, sc.type, sc.normalized);
-			}
-			if (nvg == null) {
-				GLCompat.glColor4f(r, g, b, a);
-				GLCompat.glTexCoord2f(u, v);
-				GLCompat.glVertex2f(x, y);
-				continue;
-			}
-			float scx = nvg.sa * x + nvg.sc * y + nvg.se;
-			float scy = nvg.sb * x + nvg.sd * y + nvg.sf;
-			float scissor = clamp01(0.5f - (Math.abs(scx) - nvg.sex) * nvg.ssx)
-					* clamp01(0.5f - (Math.abs(scy) - nvg.sey) * nvg.ssy);
-			float strokeAlpha = Math.min(1f, (1f - Math.abs(u * 2f - 1f)) * nvg.strokeMult) * Math.min(1f, v);
-			if (strokeAlpha < nvg.strokeThr) {
-				GLCompat.glColor4f(0f, 0f, 0f, 0f);
-				GLCompat.glTexCoord2f(u, v);
-				GLCompat.glVertex2f(x, y);
-				continue;
-			}
-			float ou = u, ov = v, cr, cg, cb, ca;
-			if (nvg.type == 0) {
-				float px = nvg.pa * x + nvg.pc * y + nvg.pe;
-				float py = nvg.pb * x + nvg.pd * y + nvg.pf;
-				float d = boxDistance(px, py, nvg);
-				float f = strokeAlpha * scissor;
-				cr = (nvg.ir + (nvg.or_ - nvg.ir) * d) * f;
-				cg = (nvg.ig + (nvg.og - nvg.ig) * d) * f;
-				cb = (nvg.ib + (nvg.ob - nvg.ib) * d) * f;
-				ca = (nvg.ia + (nvg.oa - nvg.ia) * d) * f;
-			} else if (nvg.type == 1) {
-				float px = nvg.pa * x + nvg.pc * y + nvg.pe;
-				float py = nvg.pb * x + nvg.pd * y + nvg.pf;
-				ou = nvg.ex != 0f ? px / nvg.ex : 0f;
-				ov = nvg.ey != 0f ? py / nvg.ey : 0f;
-				float f = strokeAlpha * scissor;
-				cr = nvg.ir * f; cg = nvg.ig * f; cb = nvg.ib * f; ca = nvg.ia * f;
-			} else if (nvg.type == 2) {
-				cr = 1f; cg = 1f; cb = 1f; ca = 1f;
-			} else if (nvg.type == 3) {
-				ou = u; ov = v;
-				cr = nvg.ir * scissor; cg = nvg.ig * scissor; cb = nvg.ib * scissor; ca = nvg.ia * scissor;
-			} else {
-				cr = 0f; cg = 0f; cb = 0f; ca = 0f;
-			}
-			GLCompat.glColor4f(cr, cg, cb, ca);
-			GLCompat.glTexCoord2f(ou, ov);
-			GLCompat.glVertex2f(x, y);
 		}
 		GLCompat.glEnd();
 		GLCompat.glPopMatrix();
@@ -613,6 +584,97 @@ public final class GlBridge {
 			if (wasTex) GLCompat.glEnable(0x0DE1); else GLCompat.glDisable(0x0DE1);
 		}
 		if (wasCull) GLCompat.glEnable(0x0B44);
+	}
+
+	private static float readAt(AttrSlot slot, int vertex, int component) {
+		if (!slot.enabled || component >= slot.size) return 0f;
+		return readElem(slot.data, (int) slot.offset + vertex * slot.stride + component * sizeOf(slot.type), slot.type, slot.normalized);
+	}
+
+	private static void emitNvgVertex(NvgState nvg, float x, float y, float u, float v) {
+		float scx = nvg.sa * x + nvg.sc * y + nvg.se;
+		float scy = nvg.sb * x + nvg.sd * y + nvg.sf;
+		float scissor = clamp01(0.5f - (Math.abs(scx) - nvg.sex) * nvg.ssx)
+				* clamp01(0.5f - (Math.abs(scy) - nvg.sey) * nvg.ssy);
+		float strokeAlpha = Math.min(1f, (1f - Math.abs(u * 2f - 1f)) * nvg.strokeMult) * Math.min(1f, v);
+		if (strokeAlpha < nvg.strokeThr) {
+			GLCompat.glColor4f(0f, 0f, 0f, 0f);
+			GLCompat.glTexCoord2f(u, v);
+			GLCompat.glVertex2f(x, y);
+			return;
+		}
+		float ou = u, ov = v, cr, cg, cb, ca;
+		if (nvg.type == 0) {
+			float px = nvg.pa * x + nvg.pc * y + nvg.pe;
+			float py = nvg.pb * x + nvg.pd * y + nvg.pf;
+			float d = boxDistance(px, py, nvg);
+			float f = strokeAlpha * scissor;
+			cr = (nvg.ir + (nvg.or_ - nvg.ir) * d) * f;
+			cg = (nvg.ig + (nvg.og - nvg.ig) * d) * f;
+			cb = (nvg.ib + (nvg.ob - nvg.ib) * d) * f;
+			ca = (nvg.ia + (nvg.oa - nvg.ia) * d) * f;
+		} else if (nvg.type == 1) {
+			float px = nvg.pa * x + nvg.pc * y + nvg.pe;
+			float py = nvg.pb * x + nvg.pd * y + nvg.pf;
+			ou = nvg.ex != 0f ? px / nvg.ex : 0f;
+			ov = nvg.ey != 0f ? py / nvg.ey : 0f;
+			float f = strokeAlpha * scissor;
+			cr = nvg.ir * f; cg = nvg.ig * f; cb = nvg.ib * f; ca = nvg.ia * f;
+		} else if (nvg.type == 2) {
+			cr = 1f; cg = 1f; cb = 1f; ca = 1f;
+		} else if (nvg.type == 3) {
+			ou = u; ov = v;
+			cr = nvg.ir * scissor; cg = nvg.ig * scissor; cb = nvg.ib * scissor; ca = nvg.ia * scissor;
+		} else {
+			cr = 0f; cg = 0f; cb = 0f; ca = 0f;
+		}
+		GLCompat.glColor4f(cr, cg, cb, ca);
+		GLCompat.glTexCoord2f(ou, ov);
+		GLCompat.glVertex2f(x, y);
+	}
+
+	private static void emitStrokePoint(NvgState nvg, AttrSlot sp, AttrSlot st, int a, int b, float t, float u) {
+		float xa = readAt(sp, a, 0), ya = readAt(sp, a, 1);
+		float xb = readAt(sp, b, 0), yb = readAt(sp, b, 1);
+		float va = readAt(st, a, 1), vb = readAt(st, b, 1);
+		emitNvgVertex(nvg, xa + (xb - xa) * t, ya + (yb - ya) * t, u, va + (vb - va) * t);
+	}
+
+	private static void emitStrokeStrip(NvgState nvg, int[] order, int count, AttrSlot sp, AttrSlot st) {
+		int pairs = count / 2;
+		float[] stations = new float[4];
+		for (int q = 0; q + 1 < pairs; q++) {
+			int a0 = order[q * 2], b0 = order[q * 2 + 1], a1 = order[q * 2 + 2], b1 = order[q * 2 + 3];
+			float ua = readAt(st, a0, 0), ub = readAt(st, b0, 0);
+			float lo = Math.min(ua, ub), hi = Math.max(ua, ub);
+			int ns = 0;
+			stations[ns++] = lo;
+			if (nvg.strokeMult > 1.0001f) {
+				float b = 0.5f / nvg.strokeMult, b2 = 1f - b;
+				if (b > lo + 1e-4f && b < hi - 1e-4f) stations[ns++] = b;
+				if (b2 > lo + 1e-4f && b2 < hi - 1e-4f) stations[ns++] = b2;
+			} else if (0.5f > lo + 1e-4f && 0.5f < hi - 1e-4f) {
+				stations[ns++] = 0.5f;
+			}
+			stations[ns++] = hi;
+			java.util.Arrays.sort(stations, 0, ns);
+			float d0 = ub - ua;
+			float ua1 = readAt(st, a1, 0), ub1 = readAt(st, b1, 0);
+			float d1 = ub1 - ua1;
+			for (int s = 0; s + 1 < ns; s++) {
+				float us = stations[s], ue = stations[s + 1];
+				float ts = Math.abs(d0) > 1e-5f ? (us - ua) / d0 : 0.5f;
+				float te = Math.abs(d0) > 1e-5f ? (ue - ua) / d0 : 0.5f;
+				float ts1 = Math.abs(d1) > 1e-5f ? (us - ua1) / d1 : 0.5f;
+				float te1 = Math.abs(d1) > 1e-5f ? (ue - ua1) / d1 : 0.5f;
+				emitStrokePoint(nvg, sp, st, a0, b0, ts, us);
+				emitStrokePoint(nvg, sp, st, a0, b0, te, ue);
+				emitStrokePoint(nvg, sp, st, a1, b1, ts1, us);
+				emitStrokePoint(nvg, sp, st, a0, b0, te, ue);
+				emitStrokePoint(nvg, sp, st, a1, b1, te1, ue);
+				emitStrokePoint(nvg, sp, st, a1, b1, ts1, us);
+			}
+		}
 	}
 
 	private static int sizeOf(int type) {
