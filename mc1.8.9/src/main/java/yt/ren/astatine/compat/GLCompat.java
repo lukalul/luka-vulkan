@@ -127,11 +127,43 @@ public final class GLCompat {
 		GL.blendEquation(mode == 0x8008); // GL_MAX; other equations are treated as add
 	}
 
+
+	private static boolean stateTraceStarted;
+	private static final java.util.HashSet<String> STATE_SEEN = new java.util.HashSet<>();
+
+	private static synchronized void stateTrace(String line) {
+		try {
+			if (STATE_SEEN.size() >= 400) return;
+			StackTraceElement[] st = Thread.currentThread().getStackTrace();
+			String vape = null;
+			StringBuilder frames = new StringBuilder();
+			for (StackTraceElement e : st) {
+				String c = e.getClassName();
+				if (!c.startsWith("a.")) continue;
+				if (vape == null) vape = c + "." + e.getMethodName() + ":" + e.getLineNumber();
+				frames.append(" <- ").append(c).append('.').append(e.getMethodName()).append(':').append(e.getLineNumber());
+				if (frames.length() > 260) break;
+			}
+			if (vape == null) return;
+			String key = line + " @ " + vape;
+			if (!STATE_SEEN.add(key)) return;
+			if (!stateTraceStarted) {
+				stateTraceStarted = true;
+				java.nio.file.Files.writeString(java.nio.file.Paths.get("D:/Temp/astatine-state.log"), "");
+			}
+			java.nio.file.Files.writeString(java.nio.file.Paths.get("D:/Temp/astatine-state.log"),
+					line + frames + "\n", java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
+		} catch (Throwable ignored) {
+		}
+	}
+
 	public static void glBlendFunc(int source, int destination) {
+		stateTrace("blendFunc " + source + "," + destination);
 		GL.blendFunc(source, destination, source, destination);
 	}
 
 	public static void glBlendFuncSeparate(int sourceColor, int destinationColor, int sourceAlpha, int destinationAlpha) {
+		stateTrace("blendFuncSeparate " + sourceColor + "," + destinationColor + "," + sourceAlpha + "," + destinationAlpha);
 		GL.blendFunc(sourceColor, destinationColor, sourceAlpha, destinationAlpha);
 	}
 
@@ -140,6 +172,7 @@ public final class GLCompat {
 	}
 
 	public static void glDepthMask(boolean mask) {
+		if (!mask) stateTrace("depthMask false");
 		GL.depthMask(mask);
 	}
 
@@ -148,6 +181,7 @@ public final class GLCompat {
 	}
 
 	public static void glColorMask(boolean red, boolean green, boolean blue, boolean alpha) {
+		stateTrace("colorMask " + red + "," + green + "," + blue + "," + alpha);
 		GL.colorMask(red, green, blue, alpha);
 	}
 
@@ -217,22 +251,27 @@ public final class GLCompat {
 	// ---- current vertex attributes ----
 
 	public static void glColor4f(float red, float green, float blue, float alpha) {
+		if (red != 1f || green != 1f || blue != 1f || alpha != 1f) stateTrace("color4f " + red + "," + green + "," + blue + "," + alpha);
 		GL.color(red, green, blue, alpha);
 	}
 
 	public static void glColor3f(float red, float green, float blue) {
+		if (red != 1f || green != 1f || blue != 1f) stateTrace("color3f " + red + "," + green + "," + blue);
 		GL.color(red, green, blue, 1f);
 	}
 
 	public static void glColor4d(double red, double green, double blue, double alpha) {
+		if (red != 1.0 || green != 1.0 || blue != 1.0 || alpha != 1.0) stateTrace("color4d " + red + "," + green + "," + blue + "," + alpha);
 		GL.color((float) red, (float) green, (float) blue, (float) alpha);
 	}
 
 	public static void glColor3d(double red, double green, double blue) {
+		if (red != 1.0 || green != 1.0 || blue != 1.0) stateTrace("color3d " + red + "," + green + "," + blue);
 		GL.color((float) red, (float) green, (float) blue, 1f);
 	}
 
 	public static void glColor4ub(byte red, byte green, byte blue, byte alpha) {
+		stateTrace("color4ub " + (red & 0xFF) + "," + (green & 0xFF) + "," + (blue & 0xFF) + "," + (alpha & 0xFF));
 		GL.color((red & 255) / 255f, (green & 255) / 255f, (blue & 255) / 255f, (alpha & 255) / 255f);
 	}
 
