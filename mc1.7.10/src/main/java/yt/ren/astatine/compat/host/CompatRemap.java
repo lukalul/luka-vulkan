@@ -30,14 +30,13 @@ public final class CompatRemap {
 	 */
 	public static byte[] restoreOverlaySites(String internalName, byte[] bytes) {
 		if (bytes == null || internalName == null) return null;
-		boolean interesting = "net/minecraft/unmapped/C_03140863".equals(internalName)
-				|| "net/minecraft/client/Minecraft".equals(internalName);
-		if (!interesting) return null;
+		// Only the render-pass class: the Minecraft wrapper restore (FrameLimiter) belongs to the legacy path, where an
+		// overlay actually hooks Display.update; running it at pre-launch bypassed luka's frame limiter for everyone.
+		if (!"net/minecraft/unmapped/C_03140863".equals(internalName)) return null;
 		try {
 			ClassNode node = new ClassNode();
 			new ClassReader(bytes).accept(node, 0);
 			boolean changed = restoreClearBeforeHand(node, internalName);
-			if (restoreWrappers(node, internalName)) changed = true;
 			if (!changed) return null;
 			ClassWriter writer = new ClassWriter(0);
 			node.accept(writer);
