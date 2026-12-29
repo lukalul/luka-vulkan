@@ -60,6 +60,10 @@ namespace {
     jclass g_glBridge = nullptr;
     wchar_t g_proxyPath[1024]{};
     bool g_proxyTried = false;
+    HMODULE g_proxyModule = nullptr;
+    void *g_proxyWgl = nullptr;
+    void *g_wglStub = nullptr; // jump to the proxy's wglGetProcAddress, allocated inside system opengl32's 32-bit RVA window
+    void *g_dllNotifyCookie = nullptr;
 
     // ---- Java upcalls ----
 
@@ -388,35 +392,100 @@ namespace {
 
     // If the real opengl32 was already loaded before our proxy, GetModuleHandle("opengl32") keeps returning it.
     // Point that module's wglGetProcAddress export at the proxy's own so overlays resolve the host's entry points.
-    void pointSystemWglAtProxy(HMODULE systemGl, HMODULE proxy) {
-        if (!systemGl || systemGl == proxy) return;
+    // The export table stores a 32-bit RVA, so when the proxy sits below the system module (or more than 4 GB above
+    // it) a small absolute-jump stub is allocated inside the system module's reachable window and the RVA points there.
+    bool pointSystemWglAtProxy(HMODULE systemGl) {
+        if (!systemGl || systemGl == g_proxyModule || !g_proxyWgl) return false;
         auto *base = reinterpret_cast<unsigned char *>(systemGl);
         auto *dos = reinterpret_cast<IMAGE_DOS_HEADER *>(base);
-        if (dos->e_magic != IMAGE_DOS_SIGNATURE) return;
+        if (dos->e_magic != IMAGE_DOS_SIGNATURE) return false;
         auto *nt = reinterpret_cast<IMAGE_NT_HEADERS *>(base + dos->e_lfanew);
-        if (nt->Signature != IMAGE_NT_SIGNATURE) return;
+        if (nt->Signature != IMAGE_NT_SIGNATURE) return false;
         IMAGE_DATA_DIRECTORY dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT];
-        if (!dir.VirtualAddress || !dir.Size) return;
+        if (!dir.VirtualAddress || !dir.Size) return false;
         auto *exports = reinterpret_cast<IMAGE_EXPORT_DIRECTORY *>(base + dir.VirtualAddress);
         auto *names = reinterpret_cast<DWORD *>(base + exports->AddressOfNames);
         auto *functions = reinterpret_cast<DWORD *>(base + exports->AddressOfFunctions);
         auto *ordinals = reinterpret_cast<WORD *>(base + exports->AddressOfNameOrdinals);
-        void *ours = GetProcAddress(proxy, "wglGetProcAddress");
-        if (!ours) return;
-        intptr_t delta = reinterpret_cast<unsigned char *>(ours) - base;
-        if (delta <= 0 || delta > 0xFFFFFFFFll) return;
+        auto distance = [base](void *target) -> intptr_t {
+            uintptr_t a = reinterpret_cast<uintptr_t>(base);
+            uintptr_t t = reinterpret_cast<uintptr_t>(target);
+            return t > a && t - a <= 0xFFFFFFFFull ? static_cast<intptr_t>(t - a) : -1;
+        };
+        DWORD delta = static_cast<DWORD>(distance(g_proxyWgl));
+        if (delta == static_cast<DWORD>(-1)) {
+            if (!g_wglStub) {
+                for (uintptr_t offset = 0x100000; offset < 0xC0000000ull; offset += 0x100000) {
+                    void *candidate = base + offset;
+                    void *memory = VirtualAlloc(candidate, 4096, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+                    if (memory) {
+                        unsigned char *stub = reinterpret_cast<unsigned char *>(memory);
+                        // mov rax, imm64; jmp rax
+                        stub[0] = 0x48; stub[1] = 0xB8;
+                        uintptr_t target = reinterpret_cast<uintptr_t>(g_proxyWgl);
+                        std::memcpy(stub + 2, &target, sizeof target);
+                        stub[10] = 0xFF; stub[11] = 0xE0;
+                        FlushInstructionCache(GetCurrentProcess(), stub, 12);
+                        g_wglStub = memory;
+                        break;
+                    }
+                }
+            }
+            delta = static_cast<DWORD>(distance(g_wglStub));
+            if (delta == static_cast<DWORD>(-1)) return false;
+        }
         for (DWORD i = 0; i < exports->NumberOfNames; i++) {
             const char *name = reinterpret_cast<const char *>(base + names[i]);
             if (std::strcmp(name, "wglGetProcAddress") != 0) continue;
             DWORD index = ordinals[i];
             DWORD old = 0;
             if (VirtualProtect(&functions[index], sizeof(DWORD), PAGE_READWRITE, &old)) {
-                functions[index] = static_cast<DWORD>(delta);
+                functions[index] = delta;
                 VirtualProtect(&functions[index], sizeof(DWORD), old, &old);
                 logLine("system opengl32 wglGetProcAddress redirected to proxy");
+                return true;
             }
-            return;
+            return false;
         }
+        return false;
+    }
+
+    // The game can load the real opengl32.dll any time after our proxy (a mod's own GL loader does dlopen it), so
+    // watch module loads and patch that module's wglGetProcAddress export the moment it appears.
+    typedef VOID (NTAPI *LdrDllNotification)(ULONG, const void *, void *);
+    typedef LONG (NTAPI *LdrRegisterDllNotification)(ULONG, LdrDllNotification, void *, void **);
+    struct DllUnicodeString {
+        USHORT Length;
+        USHORT MaximumLength;
+        const wchar_t *Buffer;
+    };
+    struct DllNotifyData {
+        ULONG Flags;
+        const DllUnicodeString *FullDllName;
+        const DllUnicodeString *BaseDllName;
+        PVOID DllBase;
+        ULONG SizeOfImage;
+    };
+    VOID NTAPI onDllNotification(ULONG reason, const void *data, void *) {
+        if (reason != 1 || !data || !g_proxyWgl) return;
+        const auto *loaded = reinterpret_cast<const DllNotifyData *>(data);
+        const DllUnicodeString *name = loaded->BaseDllName;
+        if (!name || !name->Buffer || name->Length != 12 * sizeof(wchar_t)) return;
+        static const wchar_t target[] = L"opengl32.dll";
+        for (int i = 0; i < 12; i++) {
+            wchar_t a = name->Buffer[i], b = target[i];
+            if (a >= L'A' && a <= L'Z') a += 32;
+            if (b >= L'A' && b <= L'Z') b += 32;
+            if (a != b) return;
+        }
+        pointSystemWglAtProxy(reinterpret_cast<HMODULE>(loaded->DllBase));
+    }
+    void watchSystemGl() {
+        HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+        if (!ntdll || g_dllNotifyCookie) return;
+        auto reg = reinterpret_cast<LdrRegisterDllNotification>(
+                GetProcAddress(ntdll, "LdrRegisterDllNotification"));
+        if (reg) reg(0, &onDllNotification, nullptr, &g_dllNotifyCookie);
     }
 
     void loadGlProxy(JavaVM *vm) {
@@ -435,7 +504,10 @@ namespace {
         if (proxy) {
             auto attach = (void (*)(JavaVM *, JNIEnv *, jclass)) GetProcAddress(proxy, "astatineGlAttach");
             if (attach) attach(vm, env, g_glBridge);
-            pointSystemWglAtProxy(existing, proxy);
+            g_proxyModule = proxy;
+            g_proxyWgl = GetProcAddress(proxy, "wglGetProcAddress");
+            if (existing && existing != proxy) pointSystemWglAtProxy(existing);
+            watchSystemGl();
             logLine("opengl32 proxy loaded %p", proxy);
         } else {
             logLine("opengl32 proxy LoadLibrary failed: %lu (%ls)", GetLastError(), g_proxyPath);
