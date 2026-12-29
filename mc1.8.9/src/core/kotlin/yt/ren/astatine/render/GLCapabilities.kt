@@ -31,10 +31,7 @@ object GLCapabilities {
         }
 
         GL_RENDERER -> Native.deviceName()
-        GL_VERSION -> {
-            val version = Native.apiVersion()
-            "Vulkan ${version ushr 22}.${(version ushr 12) and 0x3FF}.${version and 0xFFF} (Astatine)"
-        }
+        GL_VERSION -> "4.6.0 (Astatine)"
 
         else -> ""
     }
