@@ -27,6 +27,23 @@ public final class GLCompat {
 	private static final int STRIDE = 28;
 
 	// Rolling trace of the last 500 lines of the generic vertex path (D:/Temp/astatine-gltrace.log).
+	private static boolean uniTraceStarted;
+	private static int uniTraceLines;
+
+	private static synchronized void uniTrace(String line) {
+		try {
+			if (!uniTraceStarted) {
+				uniTraceStarted = true;
+				java.nio.file.Files.writeString(java.nio.file.Paths.get("D:/Temp/astatine-uni.log"), "");
+			}
+			if (uniTraceLines >= 400) return;
+			uniTraceLines++;
+			java.nio.file.Files.writeString(java.nio.file.Paths.get("D:/Temp/astatine-uni.log"), line + "\n",
+					java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
+		} catch (Throwable ignored) {
+		}
+	}
+
 	private static boolean fboTraceStarted;
 
 	private static synchronized void fboTrace(String line) {
@@ -237,22 +254,27 @@ public final class GLCompat {
 	// ---- matrices ----
 
 	public static void glMatrixMode(int mode) {
+		uniTrace("matrixMode " + mode);
 		GL.matrixMode(mode);
 	}
 
 	public static void glLoadIdentity() {
+		uniTrace("loadIdentity");
 		GL.loadIdentity();
 	}
 
 	public static void glPushMatrix() {
+		uniTrace("pushMatrix");
 		GL.pushMatrix();
 	}
 
 	public static void glPopMatrix() {
+		uniTrace("popMatrix");
 		GL.popMatrix();
 	}
 
 	public static void glTranslatef(float x, float y, float z) {
+		uniTrace("translate " + fmt(x) + "," + fmt(y) + "," + fmt(z));
 		GL.translate(x, y, z);
 	}
 
@@ -261,6 +283,7 @@ public final class GLCompat {
 	}
 
 	public static void glScalef(float x, float y, float z) {
+		uniTrace("scale " + fmt(x) + "," + fmt(y) + "," + fmt(z));
 		GL.scale(x, y, z);
 	}
 
@@ -281,11 +304,34 @@ public final class GLCompat {
 	}
 
 	public static void glMultMatrix(FloatBuffer matrix) {
+		FloatBuffer m = matrix.duplicate();
+		if (m.remaining() >= 16) uniTrace("multMatrix " + fmt(m.get(m.position())) + "," + fmt(m.get(m.position() + 5)) + ","
+				+ fmt(m.get(m.position() + 12)) + "," + fmt(m.get(m.position() + 13)));
 		GL.multMatrix(MemoryUtil.memAddress(matrix));
 	}
 
 	public static void glMultMatrixf(FloatBuffer matrix) {
-		GL.multMatrix(MemoryUtil.memAddress(matrix));
+		glMultMatrix(matrix);
+	}
+
+	public static void glMatrixMode(int mode) {
+		uniTrace("matrixMode " + mode);
+		GL.matrixMode(mode);
+	}
+
+	public static void glLoadIdentity() {
+		uniTrace("loadIdentity");
+		GL.loadIdentity();
+	}
+
+	public static void glPushMatrix() {
+		uniTrace("pushMatrix");
+		GL.pushMatrix();
+	}
+
+	public static void glPopMatrix() {
+		uniTrace("popMatrix");
+		GL.popMatrix();
 	}
 
 	// ---- textures ----
@@ -1576,6 +1622,7 @@ public final class GLCompat {
 		CustomProgram custom = CUSTOM_PROGRAMS.get(program);
 		if (custom != null) {
 			int slot = custom.location(text);
+			uniTrace("getUni prog=" + program + " native=" + custom.id + " name=" + text + " slot=" + slot);
 			glTrace("getUni prog=" + program + " native=" + custom.id + " name=" + text + " slot=" + slot);
 			return slot;
 		}
