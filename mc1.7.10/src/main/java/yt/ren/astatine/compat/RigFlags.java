@@ -16,7 +16,8 @@ public final class RigFlags {
 	public static volatile boolean TEXT_CACHE = on("ASTATINE_TEXT_CACHE");
 	public static volatile boolean TICK_LIGHT = on("ASTATINE_TICK_LIGHT");
 	public static volatile boolean BIND_CACHE = on("ASTATINE_BIND_CACHE");
-	public static volatile boolean SIGN_LOD = on("ASTATINE_SIGN_LOD");
+	/** Bars for far sign text: paused, only with ASTATINE_SIGN_LOD=on. */
+	public static volatile boolean SIGN_LOD = "on".equalsIgnoreCase(System.getenv("ASTATINE_SIGN_LOD"));
 	public static volatile float SIGN_LOD_PX = number("ASTATINE_SIGN_LOD_PX", 2.5f);
 	/** Signs (SignBake) and skulls (SkullBake) in the chunk: only switched off live (their textures join the atlas at its stitch). */
 	public static volatile boolean BAKE_SIGNS = on("ASTATINE_BAKE_SIGNS");

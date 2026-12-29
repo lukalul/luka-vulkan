@@ -17,7 +17,8 @@ public final class RigFlags {
 	public static volatile boolean BIND_CACHE = on("ASTATINE_BIND_CACHE");
 	public static volatile boolean FAST_PARTS = on("ASTATINE_FAST_PARTS");
 	public static volatile boolean ITEM_MESHES = on("ASTATINE_ITEM_MESHES");
-	public static volatile boolean SIGN_LOD = on("ASTATINE_SIGN_LOD");
+	/** Bars for far sign text: paused, only with ASTATINE_SIGN_LOD=on. */
+	public static volatile boolean SIGN_LOD = "on".equalsIgnoreCase(System.getenv("ASTATINE_SIGN_LOD"));
 	public static volatile float SIGN_LOD_PX = number("ASTATINE_SIGN_LOD_PX", 2.5f);
 	public static volatile boolean BAKE_SIGN_TEXT = on("ASTATINE_BAKE_SIGN_TEXT");
 	/** Worn heads and skulls: owner profile, textures and skin name kept per object (2026-12-03, SkullCacheMixin). */
