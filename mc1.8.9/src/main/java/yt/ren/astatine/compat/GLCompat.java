@@ -180,8 +180,14 @@ public final class GLCompat {
 		GL.depthFunc(function);
 	}
 
+	private static boolean colorMaskR = true, colorMaskG = true, colorMaskB = true, colorMaskA = true;
+
 	public static void glColorMask(boolean red, boolean green, boolean blue, boolean alpha) {
 		stateTrace("colorMask " + red + "," + green + "," + blue + "," + alpha);
+		colorMaskR = red;
+		colorMaskG = green;
+		colorMaskB = blue;
+		colorMaskA = alpha;
 		GL.colorMask(red, green, blue, alpha);
 	}
 
@@ -476,6 +482,10 @@ public final class GLCompat {
 				return GL.alphaFunctionValue();
 			case 0x0B74: // GL_DEPTH_FUNC
 				return GL.depthFunctionValue();
+			case 0x0B72: // GL_DEPTH_WRITEMASK
+				return GL.depthMaskValue() ? 1 : 0;
+			case 0x0C23: // GL_COLOR_WRITEMASK (red channel for the scalar form)
+				return colorMaskR ? 1 : 0;
 			case 0x0B45: // GL_CULL_FACE_MODE
 				return GL.cullFaceValue();
 			default:
@@ -489,6 +499,10 @@ public final class GLCompat {
 			int at = destination.position();
 			uniTrace("getViewport " + destination.get(at) + "," + destination.get(at + 1) + "," + destination.get(at + 2)
 					+ "," + destination.get(at + 3));
+		} else if (name == 0x0C23) { // GL_COLOR_WRITEMASK: four separate booleans
+			int at = destination.position();
+			int[] mask = {colorMaskR ? 1 : 0, colorMaskG ? 1 : 0, colorMaskB ? 1 : 0, colorMaskA ? 1 : 0};
+			for (int i = 0; i < 4 && at + i < destination.limit(); i++) destination.put(at + i, mask[i]);
 		} else {
 			destination.put(destination.position(), glGetInteger(name));
 		}
@@ -503,17 +517,20 @@ public final class GLCompat {
 			case 0x0B72: // GL_DEPTH_WRITEMASK
 				return GL.depthMaskValue();
 			case 0x0C23: // GL_COLOR_WRITEMASK
-				return true;
+				return colorMaskR;
 			default:
 				return false;
 		}
 	}
 
 	public static void glGetBoolean(int name, ByteBuffer destination) {
-		byte value = (byte) (glGetBoolean(name) ? 1 : 0);
 		int at = destination.position();
-		int count = name == 0x0C23 ? 4 : 1;
-		for (int i = 0; i < count; i++) destination.put(at + i, value);
+		if (name == 0x0C23) { // GL_COLOR_WRITEMASK
+			boolean[] mask = {colorMaskR, colorMaskG, colorMaskB, colorMaskA};
+			for (int i = 0; i < 4 && at + i < destination.limit(); i++) destination.put(at + i, (byte) (mask[i] ? 1 : 0));
+			return;
+		}
+		destination.put(at, (byte) (glGetBoolean(name) ? 1 : 0));
 	}
 
 	public static float glGetFloat(int name) {
