@@ -159,9 +159,27 @@ final class CustomProgram {
 		return link(vertexSources, fragmentSources, null);
 	}
 
+	private static boolean shaderDumpStarted;
+
+	private static synchronized void dumpShaders(String vertex, String fragment) {
+		try {
+			if (!shaderDumpStarted) {
+				shaderDumpStarted = true;
+				java.nio.file.Files.writeString(java.nio.file.Paths.get("D:/Temp/astatine-shaders.txt"), "");
+			}
+			java.nio.file.Files.writeString(java.nio.file.Paths.get("D:/Temp/astatine-shaders.txt"),
+					"===== RAW VERTEX =====\n" + vertex + "\n===== RAW FRAGMENT =====\n" + fragment + "\n",
+					java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
+		} catch (Throwable ignored) {
+		}
+	}
+
 	static CustomProgram link(List<String> vertexSources, List<String> fragmentSources,
 			Map<String, Integer> attribLocations) throws LinkException {
-		Translation translation = translate(String.join("\n", vertexSources), String.join("\n", fragmentSources));
+		String rawVertex = String.join("\n", vertexSources);
+		String rawFragment = String.join("\n", fragmentSources);
+		Translation translation = translate(rawVertex, rawFragment);
+		dumpShaders(rawVertex, rawFragment);
 		int id;
 		try {
 			id = yt.ren.astatine.Native.programCreate(translation.vertex, translation.fragment);
