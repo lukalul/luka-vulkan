@@ -13,6 +13,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 
 #ifdef _WIN32
 #include <io.h>
@@ -217,7 +218,12 @@ namespace at {
         return result;
     }
 
+    // One driver compile at a time: the prewarm workers and the render thread otherwise enter nvgpucomp64 at once and
+    // the NVIDIA compiler faults (access violation at nvgpucomp64+0x3f00134) on this driver.
+    static std::mutex g_createLock;
+
     VkResult PipelineCache::create(VkGraphicsPipelineCreateInfo info, VkPipeline *pipeline) {
+        std::lock_guard createGuard(g_createLock);
         VkPipelineCreationFeedback feedback{};
         u64 nanos = 0;
         VkResult result = timed(device, info, feedback, nanos, [&] {
@@ -228,6 +234,7 @@ namespace at {
     }
 
     VkResult PipelineCache::create(VkComputePipelineCreateInfo info, VkPipeline *pipeline) {
+        std::lock_guard createGuard(g_createLock);
         VkPipelineCreationFeedback feedback{};
         u64 nanos = 0;
         VkResult result = timed(device, info, feedback, nanos, [&] {
