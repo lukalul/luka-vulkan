@@ -36,4 +36,9 @@ public final class NativeCompat {
 	public static byte[] toRuntime(String name, byte[] bytes, int variant) {
 		return CompatRemap.toRuntime(name, bytes, variant);
 	}
+
+	/** Runtime-namespace bytecode fix-up handed to overlays that work on runtime class bytes (null = unchanged). */
+	public static byte[] preFix(String name, byte[] bytes, int variant) {
+		return CompatRemap.restoreOverlaySites(name, bytes);
+	}
 }

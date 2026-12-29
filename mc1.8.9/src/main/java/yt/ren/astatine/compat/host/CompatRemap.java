@@ -24,6 +24,25 @@ public final class CompatRemap {
 	}
 
 	/** Runtime bytes -> legacy-namespace bytes. Returns null when the class is not a mapped Minecraft class. */
+	/**
+	 * Bytecode fix-up for overlays that read runtime-namespace class bytes directly (no legacy translation): vanilla call
+	 * sites luka's mixins redirected are put back so the overlay's hooks can find them. Returns null when unchanged.
+	 */
+	public static byte[] restoreOverlaySites(String internalName, byte[] bytes) {
+		if (bytes == null || internalName == null || !"net/minecraft/unmapped/C_03140863".equals(internalName)) return null;
+		try {
+			ClassNode node = new ClassNode();
+			new ClassReader(bytes).accept(node, 0);
+			if (!restoreClearBeforeHand(node, internalName)) return null;
+			ClassWriter writer = new ClassWriter(0);
+			node.accept(writer);
+			return writer.toByteArray();
+		} catch (Throwable error) {
+			System.err.println("[compat] restoreOverlaySites failed for " + internalName + ": " + error);
+			return null;
+		}
+	}
+
 	public static byte[] toLegacy(String internalName, byte[] bytes, int variant) {
 		if (bytes == null || internalName == null || !CompatMapping.isRuntimeClass(internalName)) return null;
 		try {
@@ -128,6 +147,7 @@ public final class CompatRemap {
 				}
 			}
 			if (unwrapWrappedMoveEntity(node, internalName)) changed = true;
+			if (restoreClearBeforeHand(node, internalName)) changed = true;
 			if (!changed) return bytes;
 			ClassWriter writer = new ClassWriter(0);
 			node.accept(writer);
@@ -144,6 +164,45 @@ public final class CompatRemap {
 	 * m_...$mixinextras$wrapped$N method. Overlay hooks land inside the vanilla body, so put that body into the
 	 * method under its original name (JVMTI retransform keeps the method table unchanged: only the code is copied).
 	 */
+	/**
+	 * luka's astatine redirects the depth clear before the hand (GlStateManager.clear(256) inside
+	 * EntityRenderer.renderWorldPass) through a private helper; an overlay that hooks that vanilla call site would
+	 * otherwise land on the wrong clear (the 0x4100 one at the top of the pass, before the camera setup). Put the
+	 * vanilla call back in the copy handed to the overlay transformer: the int argument stays on the stack.
+	 */
+	private static boolean restoreClearBeforeHand(ClassNode node, String internalName) {
+		if (!"net/minecraft/unmapped/C_03140863".equals(internalName)) return false;
+		boolean changed = false;
+		for (MethodNode method : node.methods) {
+			InsnList insns = method.instructions;
+			for (AbstractInsnNode insn = insns.getFirst(); insn != null; ) {
+				AbstractInsnNode next = insn.getNext();
+				if (insn instanceof MethodInsnNode) {
+					MethodInsnNode call = (MethodInsnNode) insn;
+					if (call.owner.equals(internalName) && call.name.contains("clearBeforeHand") && call.desc.equals("(I)V")) {
+						AbstractInsnNode arg = prevReal(insn);
+						AbstractInsnNode recv = arg == null ? null : prevReal(arg);
+						if (recv instanceof VarInsnNode && recv.getOpcode() == Opcodes.ALOAD && ((VarInsnNode) recv).var == 0) insns.remove(recv);
+						call.setOpcode(Opcodes.INVOKESTATIC);
+						call.owner = "net/minecraft/unmapped/C_37925375";
+						call.name = "m_10221654";
+						call.desc = "(I)V";
+						call.itf = false;
+						changed = true;
+					}
+				}
+				insn = next;
+			}
+		}
+		return changed;
+	}
+
+	private static AbstractInsnNode prevReal(AbstractInsnNode insn) {
+		AbstractInsnNode p = insn.getPrevious();
+		while (p != null && p.getOpcode() < 0) p = p.getPrevious();
+		return p;
+	}
+
 	private static boolean unwrapWrappedMoveEntity(ClassNode node, String internalName) {
 		if (!"net/minecraft/unmapped/C_42232651".equals(internalName)) return false;
 		MethodNode synthetic = null;

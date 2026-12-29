@@ -45,6 +45,7 @@ namespace {
     jmethodID mResolveMember = nullptr;
     jmethodID mToLegacy = nullptr;
     jmethodID mToRuntime = nullptr;
+    jmethodID mPreFix = nullptr;
     jmethodID mVariant = nullptr;
     jmethodID mUnwrapLoader = nullptr;
 
@@ -269,7 +270,24 @@ namespace {
                                   jobject pd, jint len, const unsigned char *data, jint *newLen, unsigned char **newData) {
         if (!redefined || !name) return;
         if (!g_legacyActive) {
-            // Overlay code that resolves classes and members by runtime names works on the runtime bytes directly.
+            // Overlay code that resolves classes and members by runtime names works on the runtime bytes directly;
+            // luka's own mixin redirects are put back for it (the overlay cannot know about those helpers).
+            jbyteArray fixed = mPreFix ? translateCall(env, mPreFix, name, data, len, 0) : nullptr;
+            if (!fixed) {
+                t_translated.push_back(0);
+                return;
+            }
+            jsize outLen = env->GetArrayLength(fixed);
+            unsigned char *mem = nullptr;
+            if (jvmti->Allocate(outLen, &mem) != JVMTI_ERROR_NONE || !mem) {
+                env->DeleteLocalRef(fixed);
+                t_translated.push_back(0);
+                return;
+            }
+            env->GetByteArrayRegion(fixed, 0, outLen, (jbyte *) mem);
+            env->DeleteLocalRef(fixed);
+            *newData = mem;
+            *newLen = outLen;
             t_translated.push_back(0);
             return;
         }
@@ -547,6 +565,7 @@ extern "C" JNIEXPORT void JNICALL Java_yt_ren_astatine_compat_host_NativeCompat_
     mResolveMember = env->GetStaticMethodID(g_nativeClass, "resolveMember", "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;Z)[Ljava/lang/String;");
     mToLegacy = env->GetStaticMethodID(g_nativeClass, "toLegacy", "(Ljava/lang/String;[BI)[B");
     mToRuntime = env->GetStaticMethodID(g_nativeClass, "toRuntime", "(Ljava/lang/String;[BI)[B");
+    mPreFix = env->GetStaticMethodID(g_nativeClass, "preFix", "(Ljava/lang/String;[BI)[B");
     mVariant = env->GetStaticMethodID(g_nativeClass, "variant", "()I");
     mUnwrapLoader = env->GetStaticMethodID(g_nativeClass, "unwrapLoader", "(Ljava/lang/Object;)Ljava/lang/Object;");
     if (env->ExceptionCheck() || !mResolveClass || !mResolveMember || !mToLegacy || !mToRuntime || !mVariant || !mUnwrapLoader) {
