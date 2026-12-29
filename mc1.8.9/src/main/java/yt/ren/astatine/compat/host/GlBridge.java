@@ -74,11 +74,11 @@ public final class GlBridge {
 	}
 
 	private static float readFloat(byte[] data, int offset) {
-		return ByteBuffer.wrap(data, offset, 4).order(ByteOrder.nativeOrder()).getFloat();
+		return Float.intBitsToFloat((data[offset] & 255) | ((data[offset + 1] & 255) << 8) | ((data[offset + 2] & 255) << 16) | ((data[offset + 3] & 255) << 24));
 	}
 
 	private static int readInt(byte[] data, int offset) {
-		return ByteBuffer.wrap(data, offset, 4).order(ByteOrder.nativeOrder()).getInt();
+		return (data[offset] & 255) | ((data[offset + 1] & 255) << 8) | ((data[offset + 2] & 255) << 16) | ((data[offset + 3] & 255) << 24);
 	}
 
 	private static Buffer buffer(int id) {
@@ -435,6 +435,53 @@ public final class GlBridge {
 		return clamp01((sd + n.feather * 0.5f) / n.feather);
 	}
 
+	private static final class AttrSlot {
+		byte[] data;
+		int size, type, stride;
+		long offset;
+		boolean normalized, enabled;
+	}
+
+	private static void fillSlot(Vao vao, int index, AttrSlot slot) {
+		Attrib attrib = vao == null ? null : vao.attribs.get(index);
+		if (attrib == null || !attrib.enabled) {
+			slot.enabled = false;
+			return;
+		}
+		Buffer buffer = buffer(attrib.buffer);
+		slot.data = buffer.data;
+		slot.size = attrib.size;
+		slot.type = attrib.type;
+		slot.stride = attrib.stride > 0 ? attrib.stride : attrib.size * sizeOf(attrib.type);
+		slot.offset = attrib.offset;
+		slot.normalized = attrib.normalized;
+		slot.enabled = true;
+	}
+
+	private static float readElem(byte[] data, int at, int type, boolean normalized) {
+		switch (type) {
+			case GL_FLOAT:
+				if (at < 0 || at + 4 > data.length) return 0f;
+				return Float.intBitsToFloat((data[at] & 255) | ((data[at + 1] & 255) << 8) | ((data[at + 2] & 255) << 16) | ((data[at + 3] & 255) << 24));
+			case GL_UNSIGNED_BYTE: {
+				if (at < 0 || at >= data.length) return 0f;
+				int value = data[at] & 255;
+				return normalized ? value / 255f : value;
+			}
+			case GL_UNSIGNED_SHORT: {
+				if (at < 0 || at + 2 > data.length) return 0f;
+				int value = (data[at] & 255) | ((data[at + 1] & 255) << 8);
+				return normalized ? value / 65535f : value;
+			}
+			case GL_BYTE:
+				if (at < 0 || at >= data.length) return 0f;
+				return data[at] / 127f;
+			default:
+				if (at < 0 || at + 4 > data.length) return 0f;
+				return (data[at] & 255) | ((data[at + 1] & 255) << 8) | ((data[at + 2] & 255) << 16) | ((data[at + 3] & 255) << 24);
+		}
+	}
+
 	private static void drawElements(int mode, int first, int count, boolean indexed, int indexOffset) {
 		if (!colorMaskR && !colorMaskG && !colorMaskB && !colorMaskA) return;
 		Vao vao = VAOS.get(boundVao);
@@ -442,10 +489,10 @@ public final class GlBridge {
 		int[] order = new int[count];
 		if (indexed) {
 			Buffer ib = buffer(boundElementBuffer);
+			byte[] ind = ib.data;
 			for (int k = 0; k < count; k++) {
 				int o = indexOffset + k * 2;
-				order[k] = (o >= 0 && o + 1 < ib.data.length)
-						? ((ib.data[o] & 0xFF) | ((ib.data[o + 1] & 0xFF) << 8)) : 0;
+				order[k] = (o >= 0 && o + 1 < ind.length) ? ((ind[o] & 0xFF) | ((ind[o + 1] & 0xFF) << 8)) : 0;
 			}
 		} else {
 			for (int k = 0; k < count; k++) order[k] = first + k;
@@ -488,8 +535,75 @@ public final class GlBridge {
 		GLCompat.glMatrixMode(0x1700);
 		GLCompat.glPushMatrix();
 		GLCompat.glLoadIdentity();
+		AttrSlot sp = new AttrSlot(), st = new AttrSlot(), sc = new AttrSlot();
+		fillSlot(vao, 0, sp); fillSlot(vao, 1, st); fillSlot(vao, 2, sc);
+		int posStep = sizeOf(sp.type), texStep = sizeOf(st.type), colStep = sizeOf(sc.type);
 		GLCompat.glBegin(GL_TRIANGLES);
-		for (int index : seq) emitVertex(vao, index, nvg);
+		for (int index : seq) {
+			float x = 0, y = 0, u = 0, v = 0, r = 1, g = 1, b = 1, a = 1;
+			if (sp.enabled) {
+				int at = (int) sp.offset + index * sp.stride;
+				x = readElem(sp.data, at, sp.type, sp.normalized);
+				if (sp.size > 1) y = readElem(sp.data, at + posStep, sp.type, sp.normalized);
+			}
+			if (st.enabled) {
+				int at = (int) st.offset + index * st.stride;
+				u = readElem(st.data, at, st.type, st.normalized);
+				if (st.size > 1) v = readElem(st.data, at + texStep, st.type, st.normalized);
+			}
+			if (sc.enabled) {
+				int at = (int) sc.offset + index * sc.stride;
+				r = readElem(sc.data, at, sc.type, sc.normalized);
+				if (sc.size > 1) g = readElem(sc.data, at + colStep, sc.type, sc.normalized);
+				if (sc.size > 2) b = readElem(sc.data, at + 2 * colStep, sc.type, sc.normalized);
+				if (sc.size > 3) a = readElem(sc.data, at + 3 * colStep, sc.type, sc.normalized);
+			}
+			if (nvg == null) {
+				GLCompat.glColor4f(r, g, b, a);
+				GLCompat.glTexCoord2f(u, v);
+				GLCompat.glVertex2f(x, y);
+				continue;
+			}
+			float scx = nvg.sa * x + nvg.sc * y + nvg.se;
+			float scy = nvg.sb * x + nvg.sd * y + nvg.sf;
+			float scissor = clamp01(0.5f - (Math.abs(scx) - nvg.sex) * nvg.ssx)
+					* clamp01(0.5f - (Math.abs(scy) - nvg.sey) * nvg.ssy);
+			float strokeAlpha = Math.min(1f, (1f - Math.abs(u * 2f - 1f)) * nvg.strokeMult) * Math.min(1f, v);
+			if (strokeAlpha < nvg.strokeThr) {
+				GLCompat.glColor4f(0f, 0f, 0f, 0f);
+				GLCompat.glTexCoord2f(u, v);
+				GLCompat.glVertex2f(x, y);
+				continue;
+			}
+			float ou = u, ov = v, cr, cg, cb, ca;
+			if (nvg.type == 0) {
+				float px = nvg.pa * x + nvg.pc * y + nvg.pe;
+				float py = nvg.pb * x + nvg.pd * y + nvg.pf;
+				float d = boxDistance(px, py, nvg);
+				float f = strokeAlpha * scissor;
+				cr = (nvg.ir + (nvg.or_ - nvg.ir) * d) * f;
+				cg = (nvg.ig + (nvg.og - nvg.ig) * d) * f;
+				cb = (nvg.ib + (nvg.ob - nvg.ib) * d) * f;
+				ca = (nvg.ia + (nvg.oa - nvg.ia) * d) * f;
+			} else if (nvg.type == 1) {
+				float px = nvg.pa * x + nvg.pc * y + nvg.pe;
+				float py = nvg.pb * x + nvg.pd * y + nvg.pf;
+				ou = nvg.ex != 0f ? px / nvg.ex : 0f;
+				ov = nvg.ey != 0f ? py / nvg.ey : 0f;
+				float f = strokeAlpha * scissor;
+				cr = nvg.ir * f; cg = nvg.ig * f; cb = nvg.ib * f; ca = nvg.ia * f;
+			} else if (nvg.type == 2) {
+				cr = 1f; cg = 1f; cb = 1f; ca = 1f;
+			} else if (nvg.type == 3) {
+				ou = u; ov = v;
+				cr = nvg.ir * scissor; cg = nvg.ig * scissor; cb = nvg.ib * scissor; ca = nvg.ia * scissor;
+			} else {
+				cr = 0f; cg = 0f; cb = 0f; ca = 0f;
+			}
+			GLCompat.glColor4f(cr, cg, cb, ca);
+			GLCompat.glTexCoord2f(ou, ov);
+			GLCompat.glVertex2f(x, y);
+		}
 		GLCompat.glEnd();
 		GLCompat.glPopMatrix();
 		GLCompat.glMatrixMode(0x1701);
@@ -501,74 +615,6 @@ public final class GlBridge {
 		if (wasCull) GLCompat.glEnable(0x0B44);
 	}
 
-	private static void emitVertex(Vao vao, int vertex, NvgState nvg) {
-		float x = 0, y = 0, u = 0, v = 0, r = 1, g = 1, b = 1, a = 1;
-		for (Map.Entry<Integer, Attrib> entry : vao.attribs.entrySet()) {
-			Attrib attrib = entry.getValue();
-			if (!attrib.enabled) continue;
-			Buffer buffer = buffer(attrib.buffer);
-			int elemSize = sizeOf(attrib.type);
-			int stride = attrib.stride > 0 ? attrib.stride : attrib.size * elemSize;
-			int base = (int) attrib.offset + vertex * stride;
-			float[] values = readAttrib(buffer, base, attrib);
-			int index = entry.getKey();
-			if (index == 0) {
-				x = values[0];
-				y = values.length > 1 ? values[1] : 0;
-			} else if (index == 1) {
-				u = values[0];
-				v = values.length > 1 ? values[1] : 0;
-			} else if (index == 2) {
-				r = values[0]; g = values.length > 1 ? values[1] : 1; b = values.length > 2 ? values[2] : 1; a = values.length > 3 ? values[3] : 1;
-			}
-		}
-		if (nvg == null) {
-			GLCompat.glColor4f(r, g, b, a);
-			GLCompat.glTexCoord2f(u, v);
-			GLCompat.glVertex2f(x, y);
-			return;
-		}
-		float scx = nvg.sa * x + nvg.sc * y + nvg.se;
-		float scy = nvg.sb * x + nvg.sd * y + nvg.sf;
-		float scissor = clamp01(0.5f - (Math.abs(scx) - nvg.sex) * nvg.ssx)
-				* clamp01(0.5f - (Math.abs(scy) - nvg.sey) * nvg.ssy);
-		float strokeAlpha = Math.min(1f, (1f - Math.abs(u * 2f - 1f)) * nvg.strokeMult) * Math.min(1f, v);
-		if (strokeAlpha < nvg.strokeThr) {
-			GLCompat.glColor4f(0f, 0f, 0f, 0f);
-			GLCompat.glTexCoord2f(u, v);
-			GLCompat.glVertex2f(x, y);
-			return;
-		}
-		float ou = u, ov = v, cr, cg, cb, ca;
-		if (nvg.type == 0) {
-			float px = nvg.pa * x + nvg.pc * y + nvg.pe;
-			float py = nvg.pb * x + nvg.pd * y + nvg.pf;
-			float d = boxDistance(px, py, nvg);
-			float f = strokeAlpha * scissor;
-			cr = (nvg.ir + (nvg.or_ - nvg.ir) * d) * f;
-			cg = (nvg.ig + (nvg.og - nvg.ig) * d) * f;
-			cb = (nvg.ib + (nvg.ob - nvg.ib) * d) * f;
-			ca = (nvg.ia + (nvg.oa - nvg.ia) * d) * f;
-		} else if (nvg.type == 1) {
-			float px = nvg.pa * x + nvg.pc * y + nvg.pe;
-			float py = nvg.pb * x + nvg.pd * y + nvg.pf;
-			ou = nvg.ex != 0f ? px / nvg.ex : 0f;
-			ov = nvg.ey != 0f ? py / nvg.ey : 0f;
-			float f = strokeAlpha * scissor;
-			cr = nvg.ir * f; cg = nvg.ig * f; cb = nvg.ib * f; ca = nvg.ia * f;
-		} else if (nvg.type == 2) {
-			cr = 1f; cg = 1f; cb = 1f; ca = 1f;
-		} else if (nvg.type == 3) {
-			ou = u; ov = v;
-			cr = nvg.ir * scissor; cg = nvg.ig * scissor; cb = nvg.ib * scissor; ca = nvg.ia * scissor;
-		} else {
-			cr = 0f; cg = 0f; cb = 0f; ca = 0f;
-		}
-		GLCompat.glColor4f(cr, cg, cb, ca);
-		GLCompat.glTexCoord2f(ou, ov);
-		GLCompat.glVertex2f(x, y);
-	}
-
 	private static int sizeOf(int type) {
 		switch (type) {
 			case GL_UNSIGNED_BYTE: case GL_BYTE: return 1;
@@ -576,29 +622,6 @@ public final class GlBridge {
 			case GL_UNSIGNED_INT: case GL_INT: case GL_FLOAT: return 4;
 			default: return 4;
 		}
-	}
-
-	private static float[] readAttrib(Buffer buffer, int base, Attrib attrib) {
-		float[] out = new float[attrib.size];
-		int size = sizeOf(attrib.type);
-		for (int k = 0; k < attrib.size; k++) {
-			int at = base + k * size;
-			if (at < 0 || at + size > buffer.data.length) continue;
-			if (attrib.type == GL_FLOAT) {
-				out[k] = readFloat(buffer.data, at);
-			} else if (attrib.type == GL_UNSIGNED_BYTE) {
-				float value = (buffer.data[at] & 0xFF) / 255f;
-				out[k] = attrib.normalized ? value : (buffer.data[at] & 0xFF);
-			} else if (attrib.type == GL_UNSIGNED_SHORT) {
-				int value = (buffer.data[at] & 0xFF) | ((buffer.data[at + 1] & 0xFF) << 8);
-				out[k] = attrib.normalized ? value / 65535f : value;
-			} else if (attrib.type == GL_BYTE) {
-				out[k] = buffer.data[at] / 127f;
-			} else {
-				out[k] = readInt(buffer.data, at);
-			}
-		}
-		return out;
 	}
 
 	public static String callString(int op, long a, long b) {
