@@ -2374,6 +2374,19 @@ public final class GLCompat {
 		vertices = 0;
 	}
 
+	/**
+	 * Fixed-function draw of a packed vertex block in the glEnd layout (position, texcoord, colour, normal):
+	 * what a legacy client vertex array (glVertexPointer + glEnableClientState + glDrawElements) resolved to.
+	 */
+	public static void drawPacked(int mode, byte[] data, int count) {
+		if (data == null || count <= 0 || data.length < count * STRIDE) return;
+		ByteBuffer buffer = ByteBuffer.allocateDirect(count * STRIDE).order(ByteOrder.nativeOrder());
+		buffer.put(data, 0, count * STRIDE);
+		buffer.position(0);
+		long source = MemoryUtil.memAddress0(buffer);
+		if (!captureDraw(layout(), mode, source, count)) WorldDraws.draw(layout(), mode, source, count);
+	}
+
 	private static void vertex(float x, float y, float z) {
 		if (!inBegin) return;
 		if (immediate.remaining() < STRIDE) {

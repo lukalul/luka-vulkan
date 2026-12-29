@@ -107,6 +107,129 @@ namespace {
 
     int g_unpackRowLength, g_unpackSkipRows, g_unpackSkipPixels, g_unpackAlignment = 4;
 
+    // ---- legacy fixed-function client vertex arrays (glVertexPointer + glEnableClientState + glDrawElements) ----
+    struct ClientArray {
+        bool enabled = false;
+        int size = 0;
+        unsigned type = 0;
+        int stride = 0;
+        const void *pointer = nullptr;
+    };
+    ClientArray g_clientVertex, g_clientNormal, g_clientColor, g_clientTexCoord;
+    float g_currentColor[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+    unsigned g_boundArrayBuffer = 0, g_boundVertexArray = 0;
+
+    unsigned clientTypeSize(unsigned type) {
+        switch (type) {
+            case 0x1400: case 0x1401: return 1;
+            case 0x1402: case 0x1403: case 0x140B: return 2;
+            case 0x140A: return 8;
+            default: return 4;
+        }
+    }
+
+    float clientComponent(const unsigned char *p, unsigned type, bool normalized) {
+        switch (type) {
+            case 0x1400: {
+                signed char v = (signed char) *p;
+                if (!normalized) return (float) v;
+                return v < 0 ? v / 128.0f : v / 127.0f;
+            }
+            case 0x1401: {
+                unsigned char v = *p;
+                return normalized ? v / 255.0f : (float) v;
+            }
+            case 0x1402: {
+                short v; std::memcpy(&v, p, 2);
+                return normalized ? v / 32767.0f : (float) v;
+            }
+            case 0x1403: {
+                unsigned short v; std::memcpy(&v, p, 2);
+                return normalized ? v / 65535.0f : (float) v;
+            }
+            case 0x1404: { int v; std::memcpy(&v, p, 4); return (float) v; }
+            case 0x1405: { unsigned v; std::memcpy(&v, p, 4); return (float) v; }
+            default: { float v = 0.0f; std::memcpy(&v, p, 4); return v; }
+        }
+    }
+
+    unsigned char clientByte(float v) {
+        if (!(v > 0.0f)) return 0;
+        if (v >= 1.0f) return 255;
+        return (unsigned char) (v * 255.0f + 0.5f);
+    }
+
+    void packClientVertex(unsigned index, unsigned char *vtx) {
+        std::memset(vtx, 0, 28);
+        float pos[3] = {0.0f, 0.0f, 0.0f};
+        if (g_clientVertex.enabled && g_clientVertex.pointer && g_clientVertex.size > 0) {
+            unsigned es = clientTypeSize(g_clientVertex.type);
+            unsigned stride = g_clientVertex.stride > 0 ? (unsigned) g_clientVertex.stride : es * (unsigned) g_clientVertex.size;
+            const unsigned char *p = (const unsigned char *) g_clientVertex.pointer + (size_t) index * stride;
+            for (int k = 0; k < g_clientVertex.size && k < 3; k++) pos[k] = clientComponent(p + (size_t) k * es, g_clientVertex.type, false);
+        }
+        std::memcpy(vtx, pos, 12);
+        float uv[2] = {0.0f, 0.0f};
+        if (g_clientTexCoord.enabled && g_clientTexCoord.pointer && g_clientTexCoord.size > 0) {
+            unsigned es = clientTypeSize(g_clientTexCoord.type);
+            unsigned stride = g_clientTexCoord.stride > 0 ? (unsigned) g_clientTexCoord.stride : es * (unsigned) g_clientTexCoord.size;
+            const unsigned char *p = (const unsigned char *) g_clientTexCoord.pointer + (size_t) index * stride;
+            for (int k = 0; k < g_clientTexCoord.size && k < 2; k++) uv[k] = clientComponent(p + (size_t) k * es, g_clientTexCoord.type, false);
+        }
+        std::memcpy(vtx + 12, uv, 8);
+        unsigned char rgba[4] = {clientByte(g_currentColor[0]), clientByte(g_currentColor[1]), clientByte(g_currentColor[2]), clientByte(g_currentColor[3])};
+        if (g_clientColor.enabled && g_clientColor.pointer && g_clientColor.size > 0) {
+            unsigned es = clientTypeSize(g_clientColor.type);
+            unsigned stride = g_clientColor.stride > 0 ? (unsigned) g_clientColor.stride : es * (unsigned) g_clientColor.size;
+            const unsigned char *p = (const unsigned char *) g_clientColor.pointer + (size_t) index * stride;
+            bool normalized = g_clientColor.type != 0x1406 && g_clientColor.type != 0x1404 && g_clientColor.type != 0x1405;
+            float c[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+            for (int k = 0; k < g_clientColor.size && k < 4; k++) c[k] = clientComponent(p + (size_t) k * es, g_clientColor.type, normalized);
+            for (int k = 0; k < 4; k++) rgba[k] = clientByte(c[k]);
+        }
+        std::memcpy(vtx + 20, rgba, 4);
+        vtx[24] = 0; vtx[25] = 0; vtx[26] = 0; vtx[27] = 0;
+    }
+
+    void clientDraw(int mode, int count, unsigned type, const void *indices, int first) {
+        if (count <= 0 || count > (1 << 20)) return;
+        std::vector<unsigned char> packed;
+        packed.resize((size_t) count * 28);
+        unsigned char vtx[28];
+        for (int k = 0; k < count; k++) {
+            unsigned index;
+            if (indices) {
+                const unsigned char *p = (const unsigned char *) indices;
+                if (type == 0x1401) index = p[k];
+                else if (type == 0x1403) { unsigned short v; std::memcpy(&v, p + (size_t) k * 2, 2); index = v; }
+                else { unsigned v = 0; std::memcpy(&v, p + (size_t) k * 4, 4); index = v; }
+            } else {
+                index = (unsigned) (first + k);
+            }
+            packClientVertex(index, vtx);
+            std::memcpy(&packed[(size_t) k * 28], vtx, 28);
+        }
+        jbyteArray data = copyBytes(packed.data(), (int) packed.size());
+        opArray(130, data, (unsigned) mode, (unsigned) count);
+    }
+
+    void glEnableClientState(unsigned cap) {
+        if (cap == 0x8074) g_clientVertex.enabled = true;
+        else if (cap == 0x8075) g_clientNormal.enabled = true;
+        else if (cap == 0x8076) g_clientColor.enabled = true;
+        else if (cap == 0x8078) g_clientTexCoord.enabled = true;
+    }
+    void glDisableClientState(unsigned cap) {
+        if (cap == 0x8074) g_clientVertex.enabled = false;
+        else if (cap == 0x8075) g_clientNormal.enabled = false;
+        else if (cap == 0x8076) g_clientColor.enabled = false;
+        else if (cap == 0x8078) g_clientTexCoord.enabled = false;
+    }
+    void glVertexPointer(int size, unsigned type, int stride, const void *pointer) { g_clientVertex.size = size; g_clientVertex.type = type; g_clientVertex.stride = stride; g_clientVertex.pointer = pointer; }
+    void glNormalPointer(unsigned type, int stride, const void *pointer) { g_clientNormal.size = 3; g_clientNormal.type = type; g_clientNormal.stride = stride; g_clientNormal.pointer = pointer; }
+    void glColorPointer(int size, unsigned type, int stride, const void *pointer) { g_clientColor.size = size; g_clientColor.type = type; g_clientColor.stride = stride; g_clientColor.pointer = pointer; }
+    void glTexCoordPointer(int size, unsigned type, int stride, const void *pointer) { g_clientTexCoord.size = size; g_clientTexCoord.type = type; g_clientTexCoord.stride = stride; g_clientTexCoord.pointer = pointer; }
+
     // GLAD2 for a GL 3.0+ context insists on glGetStringi and a non-empty GL_NUM_EXTENSIONS list.
     static const char *const kExtensions[] = { "GL_EXT_texture_filter_anisotropic" };
     static const unsigned kExtensionCount = sizeof kExtensions / sizeof kExtensions[0];
@@ -173,13 +296,14 @@ namespace {
     void glClearStencil(int s) { op(18, s); }
     void glPushAttrib(unsigned m) { op(19, m); }
     void glPopAttrib() { op(20); }
-    void glColor4f(float r, float g, float b, float a) { op(21, fb(r), fb(g), fb(b), fb(a)); }
-    void glColor3f(float r, float g, float b) { op(22, fb(r), fb(g), fb(b)); }
-    void glColor4ub(unsigned char r, unsigned char g, unsigned char b, unsigned char a) { op(23, r, g, b, a); }
-    void glColor3ub(unsigned char r, unsigned char g, unsigned char b) { op(23, r, g, b, 255); }
-    void glColor4d(double r, double g, double b, double a) { op(21, db(r), db(g), db(b), db(a)); }
-    void glColor3d(double r, double g, double b) { op(22, db(r), db(g), db(b)); }
-    void glColor4b(signed char r, signed char g, signed char b, signed char a) { op(23, (unsigned char) r, (unsigned char) g, (unsigned char) b, (unsigned char) a); }
+    void setClientColor(float r, float g, float b, float a) { g_currentColor[0] = r; g_currentColor[1] = g; g_currentColor[2] = b; g_currentColor[3] = a; }
+    void glColor4f(float r, float g, float b, float a) { setClientColor(r, g, b, a); op(21, fb(r), fb(g), fb(b), fb(a)); }
+    void glColor3f(float r, float g, float b) { setClientColor(r, g, b, 1.0f); op(22, fb(r), fb(g), fb(b)); }
+    void glColor4ub(unsigned char r, unsigned char g, unsigned char b, unsigned char a) { setClientColor(r / 255.0f, g / 255.0f, b / 255.0f, a / 255.0f); op(23, r, g, b, a); }
+    void glColor3ub(unsigned char r, unsigned char g, unsigned char b) { setClientColor(r / 255.0f, g / 255.0f, b / 255.0f, 1.0f); op(23, r, g, b, 255); }
+    void glColor4d(double r, double g, double b, double a) { setClientColor((float) r, (float) g, (float) b, (float) a); op(21, db(r), db(g), db(b), db(a)); }
+    void glColor3d(double r, double g, double b) { setClientColor((float) r, (float) g, (float) b, 1.0f); op(22, db(r), db(g), db(b)); }
+    void glColor4b(signed char r, signed char g, signed char b, signed char a) { setClientColor(r / 127.0f, g / 127.0f, b / 127.0f, a / 127.0f); op(23, (unsigned char) r, (unsigned char) g, (unsigned char) b, (unsigned char) a); }
     void glNormal3f(float x, float y, float z) { op(24, fb(x), fb(y), fb(z)); }
     void glTexCoord2f(float s, float t) { op(25, fb(s), fb(t)); }
     void glTexCoord2d(double s, double t) { op(92, db(s), db(t)); }
@@ -258,7 +382,7 @@ namespace {
         op(51, name, (unsigned) value);
     }
     void glGenBuffers(int n, unsigned *out) { for (int i = 0; i < n; i++) out[i] = (unsigned) op(52); }
-    void glBindBuffer(unsigned target, unsigned buffer) { op(53, target, buffer); }
+    void glBindBuffer(unsigned target, unsigned buffer) { if (target == 0x8892) g_boundArrayBuffer = buffer; op(53, target, buffer); }
     void glBufferData(unsigned target, long long size, const void *data, unsigned usage) {
         jbyteArray bytes = data ? copyBytes(data, (int) size) : nullptr;
         opArray(54, bytes, target, (unsigned long long) size, 0, usage);
@@ -269,7 +393,7 @@ namespace {
     }
     void glDeleteBuffers(int n, const unsigned *ids) { for (int i = 0; i < n; i++) op(56, ids[i]); }
     void glGenVertexArrays(int n, unsigned *out) { for (int i = 0; i < n; i++) out[i] = (unsigned) op(57); }
-    void glBindVertexArray(unsigned array) { op(58, array); }
+    void glBindVertexArray(unsigned array) { g_boundVertexArray = array; op(58, array); }
     void glDeleteVertexArrays(int n, const unsigned *ids) { for (int i = 0; i < n; i++) op(59, ids[i]); }
     void glVertexAttribPointer(unsigned index, int size, unsigned type, unsigned char normalized, int stride,
                                const void *pointer) {
@@ -277,8 +401,18 @@ namespace {
     }
     void glEnableVertexAttribArray(unsigned index) { op(61, index); }
     void glDisableVertexAttribArray(unsigned index) { op(62, index); }
-    void glDrawArrays(unsigned mode, int first, int count) { op(63, mode, (unsigned) first, (unsigned) count); }
+    void glDrawArrays(unsigned mode, int first, int count) {
+        if (g_clientVertex.enabled && g_clientVertex.pointer && g_boundArrayBuffer == 0 && g_boundVertexArray == 0) {
+            clientDraw(mode, count, 0, nullptr, first);
+            return;
+        }
+        op(63, mode, (unsigned) first, (unsigned) count);
+    }
     void glDrawElements(unsigned mode, int count, unsigned type, const void *indices) {
+        if (g_clientVertex.enabled && g_clientVertex.pointer && indices && g_boundArrayBuffer == 0 && g_boundVertexArray == 0) {
+            clientDraw(mode, count, type, indices, 0);
+            return;
+        }
         op(64, mode, (unsigned) count, type, (unsigned long long) (uintptr_t) indices);
     }
     unsigned glCreateShader(unsigned type) { return (unsigned) op(65, type); }
@@ -421,6 +555,7 @@ namespace {
         E(glGetAttribLocation), E(glGenerateMipmap), E(glStencilFunc), E(glStencilOp), E(glStencilMask),
         E(glStencilFuncSeparate), E(glStencilOpSeparate), E(glBegin), E(glEnd), E(glVertex2f), E(glVertex3f),
         E(glVertex2d), E(glVertex3d), E(glVertex2i), E(glVertex3i), E(glDeleteShader), E(glDeleteProgram),
+        E(glEnableClientState), E(glDisableClientState), E(glVertexPointer), E(glColorPointer), E(glTexCoordPointer), E(glNormalPointer),
         E(glDetachShader), E(glGetStringi), E(glGenFramebuffers), E(glBindFramebuffer), E(glDeleteFramebuffers),
         E(glFramebufferTexture2D), E(glCheckFramebufferStatus), E(glGenRenderbuffers), E(glBindRenderbuffer),
         E(glRenderbufferStorage), E(glFramebufferRenderbuffer), E(glDeleteRenderbuffers),

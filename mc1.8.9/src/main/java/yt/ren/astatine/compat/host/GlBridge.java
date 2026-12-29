@@ -295,6 +295,7 @@ public final class GlBridge {
 			case 82: break;
 			case 83: case 84: case 85: case 86: case 87: break;
 			case 88: GLCompat.glBegin(i(a)); break;
+			case 130: if (data != null && i(b) > 0) GLCompat.drawPacked(i(a), data, i(b)); break;
 			case 89: GLCompat.glEnd(); break;
 			case 90: GLCompat.glVertex2f(f(a), f(b)); break;
 			case 91: GLCompat.glVertex3f(f(a), f(b), f(c)); break;
