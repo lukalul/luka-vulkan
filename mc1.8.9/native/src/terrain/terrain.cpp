@@ -1503,8 +1503,14 @@ namespace at::terrain {
         lap.part(prof::PART + prof::DRAW_BIND);
         renderer.terrainLayer = layerIndex == MERGED ? 0 : static_cast<i32>(layerIndex);
         renderer.terrainGreedy = layerIndex == MERGED;
-        bool bound = renderer.bindState(arenaUnits == EXTENDED_UNITS ? renderer.layouts.extendedTerrain() : renderer.layouts.terrain(),
-                                        VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST);
+        bool bound = false;
+        try {
+            bound = renderer.bindState(arenaUnits == EXTENDED_UNITS ? renderer.layouts.extendedTerrain() : renderer.layouts.terrain(),
+                                       VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST);
+        } catch (const VulkanError &error) {
+            // the driver died on this layer's shader: the layer is missing, the others and the game go on
+            if (error.result != VK_ERROR_UNKNOWN) throw;
+        }
         renderer.terrainGreedy = false;
         renderer.terrainLayer = -1;
         if (!bound) return 0;

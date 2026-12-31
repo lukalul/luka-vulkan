@@ -7,9 +7,11 @@
 #include "render/pipeline_key.h"
 #include "render/vertex_layout.h"
 #include "vulkan/device.h"
+#include "vulkan/frame.h"
 #include "vulkan/pipeline_cache.h"
 #include "vulkan/render_pass.h"
 
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <ranges>
@@ -379,7 +381,9 @@ namespace at {
         {
             std::unique_lock guard(lock);
             if (pending.contains(key)) {
-                compiled.wait(guard, [&] { return !pending.contains(key); });
+                // a thread that is stuck in a dead driver never finishes its pipeline
+                while (!compiled.wait_for(guard, std::chrono::milliseconds(100), [&] { return !pending.contains(key); }))
+                    if (cache->isStuck()) check(VK_ERROR_UNKNOWN, "vkCreateGraphicsPipelines");
             }
         }
         integrate();
@@ -388,6 +392,7 @@ namespace at {
         pass.compatible();
         VkPipeline pipeline;
         try {
+            SlowStep slow("making a shader pipeline");
             pipeline = compile(key, vertexLayout, pass);
         } catch (const VulkanError &error) {
             if (error.result == VK_ERROR_UNKNOWN) dead.insert(key);

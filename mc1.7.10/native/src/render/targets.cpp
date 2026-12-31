@@ -10,6 +10,7 @@
 #include "core/log.h"
 #include "render/renderer.h"
 #include "vulkan/device.h"
+#include "vulkan/frame.h"
 #include "vulkan/render_pass.h"
 
 namespace at {
@@ -119,9 +120,13 @@ namespace at {
             presenter.previousFrame = previousFrame;
             presenter.screenHolds = screenHolds;
             presenter.screenWait = 0;
-            int index = flags::get(flags::PRESENT_DEFER)
+            int index;
+            {
+                SlowStep slow("waiting for a free window image");
+                index = flags::get(flags::PRESENT_DEFER)
                             ? presenter.acquireOrDefer(acquireSemaphore, mayDefer, notReady)
                             : presenter.acquire(acquireSemaphore);
+            }
             if (notReady) notReadyFrames++;
             screenWait = std::max(screenWait, presenter.screenWait);
             if (index == Presenter::NOT_READY) {

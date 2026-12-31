@@ -56,6 +56,10 @@ namespace at {
         return std::strstr(name, "(IVB") || std::strstr(name, "(BYT") || std::strstr(name, "(HSW");
     }
 
+    static bool translated(const char *name) {
+        return std::strstr(name, "Microsoft Direct3D12") != nullptr;
+    }
+
     static VkPhysicalDevice select(const Instance &instance, VkSurfaceKHR surface) {
         uint32_t count = 0;
         check(vkEnumeratePhysicalDevices(instance.handle, &count, nullptr), "vkEnumeratePhysicalDevices");
@@ -76,14 +80,17 @@ namespace at {
             }
             int score = 0;
             switch (properties.deviceType) {
-                case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU: score = 3;
+                case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU: score = 4;
                     break;
-                case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU: score = 2;
+                case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU: score = 3;
                     break;
-                case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU: score = 1;
+                case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU: score = 2;
                     break;
                 default: break;
             }
+            // Vulkan translated to Direct3D 12 by Microsoft's compatibility pack: only when the chip has no driver of its own
+            if (translated(properties.deviceName)) score = score > 0 ? 1 : 0;
+            log::info("Vulkan device offered: %s (type %d, score %d)", properties.deviceName, static_cast<int>(properties.deviceType), score);
             if (score > bestScore) {
                 best = candidate;
                 bestScore = score;
@@ -131,6 +138,17 @@ namespace at {
         maxColorAttachments = limits.maxColorAttachments;
         maxUniformBufferRange = limits.maxUniformBufferRange;
         vkGetPhysicalDeviceMemoryProperties(physical, &memory);
+        {
+            std::string types;
+            for (u32 i = 0; i < memory.memoryTypeCount; i++) {
+                VkMemoryPropertyFlags flags = memory.memoryTypes[i].propertyFlags;
+                types += (i ? ", " : "") + std::to_string(i) + ":" + (flags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT ? "L" : "") +
+                         (flags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT ? "V" : "") + (flags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT ? "C" : "") +
+                         (flags & VK_MEMORY_PROPERTY_HOST_CACHED_BIT ? "K" : "") + "/" + std::to_string(memory.memoryTypes[i].heapIndex);
+            }
+            log::info("Vulkan memory (L on the card, V visible, C coherent, K cached, /heap): %s; frame memory %s", types.c_str(),
+                      streamMemory() & VK_MEMORY_PROPERTY_HOST_CACHED_BIT ? "cached" : "uncached");
+        }
         {
             uint32_t count = 0;
             vkGetPhysicalDeviceQueueFamilyProperties(physical, &count, nullptr);
@@ -534,6 +552,24 @@ namespace at {
             fail(
                 "No memory type for bits " + std::to_string(typeBits) + " with flags " + std::to_string(required));
         return static_cast<u32>(fallback);
+    }
+
+    int Device::cachedStreams() const {
+        const char *value = std::getenv("ASTATINE_CACHED_STREAMS");
+        int mode = value && *value ? std::atoi(value) : 1;
+        return mode >= 2 ? 2 : mode == 1 && vendorId == QUALCOMM ? 1 : 0;
+    }
+
+    VkMemoryPropertyFlags Device::streamMemory() const {
+        constexpr VkMemoryPropertyFlags local = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+        int mode = cachedStreams();
+        if (mode == 2) return VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+        if (mode == 0) return local;
+        constexpr VkMemoryPropertyFlags wanted = local | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                                 VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+        for (u32 i = 0; i < memory.memoryTypeCount; i++)
+            if ((memory.memoryTypes[i].propertyFlags & wanted) == wanted) return local | VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+        return local;
     }
 
     bool Device::supportsDepth(VkFormat format) const {

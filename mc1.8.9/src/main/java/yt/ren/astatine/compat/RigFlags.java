@@ -15,6 +15,8 @@ public final class RigFlags {
 	public static volatile boolean TEXT_CACHE = on("ASTATINE_TEXT_CACHE");
 	public static volatile boolean TICK_LIGHT = on("ASTATINE_TICK_LIGHT");
 	public static volatile boolean BIND_CACHE = on("ASTATINE_BIND_CACHE");
+	/** Other players and mobs recorded once per tick (render/geometry/Poses). */
+	public static volatile boolean POSES = bool(String.valueOf(System.getenv("ASTATINE_POSES")));
 	public static volatile boolean FAST_PARTS = on("ASTATINE_FAST_PARTS");
 	public static volatile boolean ITEM_MESHES = on("ASTATINE_ITEM_MESHES");
 	/** Bars for far sign text: paused, only with ASTATINE_SIGN_LOD=on. */
@@ -66,6 +68,7 @@ public final class RigFlags {
 			case "TEXT_CACHE": TEXT_CACHE = bool(value); break;
 			case "TICK_LIGHT": TICK_LIGHT = bool(value); break;
 			case "BIND_CACHE": BIND_CACHE = bool(value); break;
+			case "POSES": POSES = bool(value); break;
 			case "FAST_PARTS": FAST_PARTS = bool(value); break;
 			case "ITEM_MESHES": ITEM_MESHES = bool(value); break;
 			case "SOLID_ITEMS": SOLID_ITEMS = bool(value); break;
@@ -98,7 +101,7 @@ public final class RigFlags {
 
 	/** Every switch and its value now. */
 	public static String list() {
-		return "TEXT_CACHE=" + TEXT_CACHE + " TICK_LIGHT=" + TICK_LIGHT + " BIND_CACHE=" + BIND_CACHE + " FAST_PARTS=" + FAST_PARTS
+		return "TEXT_CACHE=" + TEXT_CACHE + " TICK_LIGHT=" + TICK_LIGHT + " BIND_CACHE=" + BIND_CACHE + " FAST_PARTS=" + FAST_PARTS + " POSES=" + POSES
 			+ " ITEM_MESHES=" + ITEM_MESHES + " SOLID_ITEMS=" + SOLID_ITEMS + " SIGN_LOD=" + SIGN_LOD + " SHADOW_SKIP=" + SHADOW_SKIP + " SIGN_LOD_PX=" + SIGN_LOD_PX + " BAKE_SIGN_TEXT=" + BAKE_SIGN_TEXT + " SKULL_CACHE=" + SKULL_CACHE
 			+ " BAKE_BLOCK_ENTITIES=" + BAKE_BLOCK_ENTITIES + " " + Native.describeFlags();
 	}

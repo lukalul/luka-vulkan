@@ -88,7 +88,7 @@ public abstract class TesselatorMixin implements CaptureSink.Holder {
 				long source = Memory.INSTANCE.address(this.byteBuffer);
 				if (!GLCompat.captureDraw(layout, this.drawMode, source, this.vertexCount)) {
 					// luka: inside a shader pack's world pass the draw binds the pack's program (WorldDraws)
-					if (Shaderpacks.isWorldActive()) {
+					if (Shaderpacks.isWorldActive() || yt.ren.astatine.render.PoseGate.recording) {
 						WorldDraws.draw(layout, this.drawMode, source, this.vertexCount);
 					} else {
 						Native.draw(layout, this.drawMode, source, this.vertexCount);

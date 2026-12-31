@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdlib>
 #include "core/common.h"
 #include "core/vk.h"
 #include "render/texture.h"
@@ -155,7 +156,13 @@ namespace at {
         bool startedThisFrame = false;
         bool deferred = false;
         bool written = false;
-        bool vsync = true;
+        // Off until the game says otherwise. On Windows with NVIDIA a window whose first swapchain was FIFO keeps showing
+        // its frames the slow way for good (about 200 us a frame instead of about 100), also after a new IMMEDIATE
+        // swapchain. FIFO later on does no harm. ASTATINE_START_VSYNC=1 = the old start, to compare.
+        bool vsync = [] {
+            const char *value = std::getenv("ASTATINE_START_VSYNC");
+            return value && value[0] == '1';
+        }();
         u32 frameCounter = 0; // luka diagnostic
 
     };

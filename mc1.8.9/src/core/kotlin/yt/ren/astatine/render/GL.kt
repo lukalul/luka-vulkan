@@ -173,7 +173,10 @@ object GL {
 
     // luka: a mod's own GLSL program (compat/CustomProgram), 0 for none
     @JvmStatic
-    fun customProgram(id: Int) = op(CUSTOM_PROGRAM, id)
+    fun customProgram(id: Int) {
+        PoseGate.touch()
+        op(CUSTOM_PROGRAM, id)
+    }
 
     // luka: that program's uniform words, in the slots CustomProgram assigned
     @JvmStatic
@@ -321,19 +324,34 @@ object GL {
     }
 
     @JvmStatic
-    fun fogMode(mode: Int) = op(FOG_MODE, mode)
+    fun fogMode(mode: Int) {
+        PoseGate.touch()
+        op(FOG_MODE, mode)
+    }
 
     @JvmStatic
-    fun fogDensity(density: Float) = op(FOG_DENSITY, density)
+    fun fogDensity(density: Float) {
+        PoseGate.touch()
+        op(FOG_DENSITY, density)
+    }
 
     @JvmStatic
-    fun fogStart(start: Float) = op(FOG_START, start)
+    fun fogStart(start: Float) {
+        PoseGate.touch()
+        op(FOG_START, start)
+    }
 
     @JvmStatic
-    fun fogEnd(end: Float) = op(FOG_END, end)
+    fun fogEnd(end: Float) {
+        PoseGate.touch()
+        op(FOG_END, end)
+    }
 
     @JvmStatic
-    fun fogColor(r: Float, g: Float, b: Float, a: Float) = op(FOG_COLOR, r, g, b, a)
+    fun fogColor(r: Float, g: Float, b: Float, a: Float) {
+        PoseGate.touch()
+        op(FOG_COLOR, r, g, b, a)
+    }
 
     @JvmStatic
     fun fogRadial(radial: Boolean) = op(FOG_RADIAL, if (radial) 1 else 0)
@@ -368,7 +386,10 @@ object GL {
     }
 
     @JvmStatic
-    fun texGenMode(coordinate: Int, mode: Int) = op(TEXGEN_MODE, coordinate, mode)
+    fun texGenMode(coordinate: Int, mode: Int) {
+        PoseGate.touch()
+        op(TEXGEN_MODE, coordinate, mode)
+    }
 
     @JvmStatic
     fun texGenPlane(coordinate: Int, parameter: Int, x: Float, y: Float, z: Float, w: Float) =
@@ -519,6 +540,7 @@ object GL {
 
     @JvmStatic
     fun matrixMode(mode: Int) {
+        if (mode == 0x1701) PoseGate.touch() // projection
         currentMatrixMode = mode
         GLState.matrixMode(mode)
         op(MATRIX_MODE, mode)
@@ -526,6 +548,7 @@ object GL {
 
     @JvmStatic
     fun loadIdentity() {
+        if (currentMatrixMode == 0x1700) PoseGate.touch() // a recording stands at its own origin
         GLState.loadIdentity()
         op(LOAD_IDENTITY)
     }
@@ -601,10 +624,16 @@ object GL {
     }
 
     @JvmStatic
-    fun light(light: Int, parameter: Int, x: Float, y: Float, z: Float, w: Float) = op(LIGHT, light, parameter, x, y, z, w)
+    fun light(light: Int, parameter: Int, x: Float, y: Float, z: Float, w: Float) {
+        PoseGate.touch()
+        op(LIGHT, light, parameter, x, y, z, w)
+    }
 
     @JvmStatic
-    fun lightModelAmbient(r: Float, g: Float, b: Float, a: Float) = op(LIGHT_MODEL_AMBIENT, r, g, b, a)
+    fun lightModelAmbient(r: Float, g: Float, b: Float, a: Float) {
+        PoseGate.touch()
+        op(LIGHT_MODEL_AMBIENT, r, g, b, a)
+    }
 
     @JvmStatic
     fun textureParameter(name: Int, value: Float) {
@@ -614,10 +643,14 @@ object GL {
     }
 
     @JvmStatic
-    fun clear(mask: Int) = op(CLEAR, mask)
+    fun clear(mask: Int) {
+        PoseGate.touch()
+        op(CLEAR, mask)
+    }
 
     @JvmStatic
     fun bindFramebuffer(framebuffer: Long) {
+        PoseGate.touch()
         currentFramebuffer = framebuffer
         currentReadFramebuffer = framebuffer
         op(BIND_FRAMEBUFFER, framebuffer)

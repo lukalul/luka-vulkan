@@ -80,7 +80,7 @@ namespace at::prof {
         for (int code = 100; code < 100 + (ZONE - NATIVE); code++) add(nativeName(code), NATIVE + code - 100);
         static const char *parts[PART_KINDS] = {"setup.recenter", "setup.cull", "setup.visible", "publish.copy", "publish.schedule",
                                                 "draw.prepare", "draw.walk", "draw.order", "draw.emit", "draw.bind", "draw.alloc",
-                                                "draw.record", "n.list", "n.visible", "n.ordered", "n.drawn", "n.ranges", "n.verts"};
+                                                "draw.record", "n.list", "n.visible", "n.ordered", "n.drawn", "n.ranges", "n.verts", "n.passes", "n.loads"};
         for (int index = 0; index < PART_KINDS; index++) add(parts[index], PART + index);
         std::snprintf(part, sizeof(part), " | shown=%.0f/s shownGapMax=%.0fus", static_cast<double>(presents) * 1000.0 / span,
                       static_cast<double>(presentGapMax) / 1e3);

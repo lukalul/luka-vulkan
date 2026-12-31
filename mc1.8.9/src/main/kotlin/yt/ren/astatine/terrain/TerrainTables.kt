@@ -20,6 +20,9 @@ import yt.ren.astatine.shaderpack.Shaderpacks
 import java.util.IdentityHashMap
 
 object TerrainTables {
+    /** Every block by its number: iterating Block.REGISTRY itself fails when another thread touches it meanwhile. */
+    fun blocks(): List<Block> = (0 until 4096).mapNotNull { Block.byId(it) }.distinct()
+
     const val STATES = 65536
 
     const val VIRTUAL = 1
@@ -69,7 +72,7 @@ object TerrainTables {
 
         val states = IdentityHashMap<BlockState, Int>()
         val tintedBlocks = IdentityHashMap<Block, Boolean>()
-        for (block in Block.REGISTRY) {
+        for (block in blocks()) {
             var tinted = false
             for (state in block.stateDefinition().all()) {
                 val model = shaper.getModel(state) ?: continue

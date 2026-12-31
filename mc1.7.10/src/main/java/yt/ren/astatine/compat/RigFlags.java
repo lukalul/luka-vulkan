@@ -33,6 +33,9 @@ public final class RigFlags {
 	/** Glint, mob eyes and sign text are left out of a shader pack's shadow map (Shaderpacks.skipInShadow). */
 	public static volatile boolean SHADOW_SKIP = on("ASTATINE_SHADOW_SKIP");
 
+	/** Other players and mobs recorded once per tick (render/geometry/Poses). */
+	public static volatile boolean POSES = bool(String.valueOf(System.getenv("ASTATINE_POSES")));
+
 	private RigFlags() {
 	}
 
@@ -74,6 +77,7 @@ public final class RigFlags {
 			case "JOIN_LISTS": JOIN_LISTS = bool(value); break;
 			case "SKULL_CACHE": SKULL_CACHE = bool(value); break;
 			case "SHADOW_SKIP": SHADOW_SKIP = bool(value); break;
+			case "POSES": POSES = bool(value); break;
 			default: {
 				int number;
 				String v = value.trim().toLowerCase(Locale.ROOT);

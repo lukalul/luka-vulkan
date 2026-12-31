@@ -35,6 +35,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import yt.ren.astatine.Native;
 import yt.ren.astatine.shaderpack.WorldDraws;
 import yt.ren.astatine.memory.Memory;
+import yt.ren.astatine.render.geometry.Poses;
 import yt.ren.astatine.shaderpack.Shaderpacks;
 import yt.ren.astatine.terrain.TerrainRenderer;
 
@@ -153,6 +154,7 @@ public abstract class WorldRendererMixin {
 	private void astatine$forget(ClientWorld world, CallbackInfo callback) {
 		if (this.world != null && world != this.world) {
 			TerrainRenderer.clear();
+			Poses.clear();
 		}
 	}
 
@@ -248,10 +250,12 @@ public abstract class WorldRendererMixin {
 		Shaderpacks.phase(WorldRenderingPhase.ENTITIES);
 		yt.ren.astatine.render.geometry.ItemMeshes.entityPass = true;
 		Native.beginCapture();
+		Poses.begin(yt.ren.astatine.compat.RigFlags.POSES && !Shaderpacks.isWorldActive());
 	}
 
 	@Inject(method = "renderEntities", at = @At("RETURN"))
 	private void astatine$endEntities(Entity camera, Culler culler, float tickDelta, CallbackInfo callback) {
+		Poses.end();
 		Native.endCapture();
 		yt.ren.astatine.render.geometry.ItemMeshes.entityPass = false;
 		Shaderpacks.phase(WorldRenderingPhase.NONE);

@@ -16,6 +16,9 @@ import yt.ren.astatine.render.TextureBinding;
 
 @Mixin(TextureAtlas.class)
 public abstract class TextureAtlasMixin {
+	@org.spongepowered.asm.mixin.Unique
+	private boolean astatine$still;
+
 	@Inject(method = "loadAndStitch", at = @At("HEAD"))
 	private void astatine$connectedTextures(ResourceManager manager, CallbackInfo callback) {
 		ItemMeshes.clear();
@@ -28,6 +31,7 @@ public abstract class TextureAtlasMixin {
 	/** luka: a shader pack's bump and shine maps follow the layout of the atlas. */
 	@Inject(method = "loadAndStitch", at = @At("RETURN"))
 	private void astatine$stitched(ResourceManager manager, CallbackInfo callback) {
+		this.astatine$still = yt.ren.astatine.render.SheetAnimations.still((TextureAtlas) (Object) this);
 		ItemMeshes.readAtlas((TextureAtlas) (Object) this);
 		yt.ren.astatine.shaderpack.PbrTextures.onStitched((TextureAtlas) (Object) this);
 	}
@@ -45,5 +49,11 @@ public abstract class TextureAtlasMixin {
 	private int astatine$bindSelf(TextureAtlas texture) {
 		TextureBinding.bind(((TextureHolder) texture).astatine$texture());
 		return TextureBinding.OBJECT;
+	}
+
+	/** Animated pictures of a sheet that is slow to change stand still. */
+	@Inject(method = "bindAndTick", at = @At("HEAD"), cancellable = true, require = 0)
+	private void astatine$stillSheet(CallbackInfo callback) {
+		if (this.astatine$still) callback.cancel();
 	}
 }

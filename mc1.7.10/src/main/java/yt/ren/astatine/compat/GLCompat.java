@@ -242,6 +242,19 @@ public final class GLCompat {
 		}
 	}
 
+	/**
+	 * luka: like glCopyTexSubImage2D of the whole target into the bound texture (RGBA8, same size), for an effect that then
+	 * draws over every pixel. The renderer can hand over the picture without copying it. Do not upload to the texture or
+	 * delete it before the frame ends. {@code elsewhere}: it is only read while drawing into another framebuffer.
+	 */
+	public static void takePicture(int width, int height, boolean elsewhere) {
+		if (GL.readFramebufferValue() != GL.framebufferValue()) {
+			glCopyTexSubImage2D(0x0DE1, 0, 0, 0, 0, 0, width, height);
+			return;
+		}
+		Native.takePicture(width, height, elsewhere);
+	}
+
 	// luka: what a texture holds, for mods that check an allocation (GL_TEXTURE_WIDTH and so on)
 	public static int glGetTexLevelParameteri(int target, int level, int name) {
 		if (target == 0x8064 && name == 0x1000) { // GL_PROXY_TEXTURE_2D, GL_TEXTURE_WIDTH
@@ -1195,7 +1208,7 @@ public final class GLCompat {
 		long source = MemoryUtil.memAddress0(immediate);
 		if (!captureDraw(layout(), beginMode, source, vertices)) {
 			// luka: inside a shader pack's world pass the draw binds the pack's program
-			if (Shaderpacks.isWorldActive()) {
+			if (Shaderpacks.isWorldActive() || yt.ren.astatine.render.PoseGate.recording) {
 				WorldDraws.draw(layout(), beginMode, source, vertices);
 			} else {
 				Native.draw(layout(), beginMode, source, vertices);
@@ -1287,7 +1300,7 @@ public final class GLCompat {
 	public static void glCallList(int list) {
 		long[] draws = list >= 0 && list < lists.length ? lists[list] : null;
 		if (draws == null) return;
-		boolean pack = Shaderpacks.isWorldActive();
+		boolean pack = Shaderpacks.isWorldActive() || yt.ren.astatine.render.PoseGate.recording;
 		for (int i = 0; i < draws.length; i += 2) {
 			if (pack) {
 				WorldDraws.drawMesh(draws[i], (int) draws[i + 1]); // luka: shader pack world pass
@@ -1516,7 +1529,7 @@ public final class GLCompat {
 
 	/** luka (2026-12-02): a kept mesh (TextMeshes), through the shader pack's world pass when one draws the world. */
 	public static void drawKeptMesh(long mesh, int mode) {
-		if (Shaderpacks.isWorldActive()) {
+		if (Shaderpacks.isWorldActive() || yt.ren.astatine.render.PoseGate.recording) {
 			WorldDraws.drawMesh(mesh, mode);
 		} else {
 			Native.drawMesh(mesh, mode);
@@ -1528,7 +1541,7 @@ public final class GLCompat {
 		positionTexLayout();
 		long source = MemoryUtil.memAddress0(vertices);
 		if (!captureDraw(positionTexLayout, 7, source, count)) {
-			if (Shaderpacks.isWorldActive()) {
+			if (Shaderpacks.isWorldActive() || yt.ren.astatine.render.PoseGate.recording) {
 				WorldDraws.draw(positionTexLayout, 7, source, count); // luka: shader pack world pass
 			} else {
 				Native.draw(positionTexLayout, 7, source, count);

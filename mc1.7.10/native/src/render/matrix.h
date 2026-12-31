@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/common.h"
+#include "core/flags.h"
 
 #include <cmath>
 
@@ -35,15 +36,36 @@ namespace at {
             }
         }
 
+        // Sine and cosine together, to within a few 1e-14 (used rounded to float): the nearest quarter turn taken off, then
+        // their series. The library's two calls were a sixth of the work on a crowd's parts.
+        inline void sincos(double angle, float &s, float &c) {
+            if (!flags::get(flags::FAST_SMALL) || !(std::fabs(angle) < 100000.0)) {
+                s = static_cast<float>(std::sin(angle));
+                c = static_cast<float>(std::cos(angle));
+                return;
+            }
+            double turns = angle * 0.63661977236758134308;
+            int quarter = static_cast<int>(turns + (turns < 0.0 ? -0.5 : 0.5));
+            double x = angle - quarter * 1.57079632679489655800;
+            x -= quarter * 6.12323399573676603587e-17;
+            double q = x * x;
+            double sine = x + x * q * (-1.0 / 6 + q * (1.0 / 120 + q * (-1.0 / 5040 + q * (1.0 / 362880 + q * (-1.0 / 39916800 + q * (1.0 / 6227020800.0))))));
+            double cosine = 1.0 + q * (-0.5 + q * (1.0 / 24 + q * (-1.0 / 720 + q * (1.0 / 40320 + q * (-1.0 / 3628800 + q * (1.0 / 479001600.0 - q * (1.0 / 87178291200.0)))))));
+            if (quarter & 1) std::swap(sine, cosine), cosine = -cosine;
+            if (quarter & 2) sine = -sine, cosine = -cosine;
+            s = static_cast<float>(sine);
+            c = static_cast<float>(cosine);
+        }
+
         // luka: translate, then rotate Z, Y, X in radians, in one step (a model part's whole transform)
         inline void partTransform(float *m, float x, float y, float z, float rotationZ, float rotationY, float rotationX) {
             for (int row = 0; row < 4; row++) m[12 + row] += m[row] * x + m[4 + row] * y + m[8 + row] * z;
             if (rotationZ == 0.0f && rotationY == 0.0f && rotationX == 0.0f) return;
             // most parts turn about one or two axes only
             float sa = 0.0f, ca = 1.0f, sb = 0.0f, cb = 1.0f, sc = 0.0f, cc = 1.0f;
-            if (rotationZ != 0.0f) sa = std::sin(rotationZ), ca = std::cos(rotationZ);
-            if (rotationY != 0.0f) sb = std::sin(rotationY), cb = std::cos(rotationY);
-            if (rotationX != 0.0f) sc = std::sin(rotationX), cc = std::cos(rotationX);
+            if (rotationZ != 0.0f) sincos(rotationZ, sa, ca);
+            if (rotationY != 0.0f) sincos(rotationY, sb, cb);
+            if (rotationX != 0.0f) sincos(rotationX, sc, cc);
             float r00 = ca * cb, r10 = sa * cb, r20 = -sb;
             float r01 = ca * sb * sc - sa * cc, r11 = sa * sb * sc + ca * cc, r21 = cb * sc;
             float r02 = ca * sb * cc + sa * sc, r12 = sa * sb * cc - ca * sc, r22 = cb * cc;
@@ -69,9 +91,8 @@ namespace at {
             if ((x == 0.0f) + (y == 0.0f) + (z == 0.0f) == 2) {
                 // about one axis (nearly every call): two columns instead of a 4x4 product
                 float axis = x + y + z;
-                double radians = angle * (3.14159265358979323846 / 180.0);
-                auto c = static_cast<float>(std::cos(radians));
-                auto s = static_cast<float>(std::sin(radians));
+                float s, c;
+                sincos(angle * (3.14159265358979323846 / 180.0), s, c);
                 if (axis < 0.0f) s = -s;
                 if (x != 0.0f) turn(m + 4, m + 8, s, c);
                 else if (y != 0.0f) turn(m, m + 8, -s, c);

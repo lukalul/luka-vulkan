@@ -1373,8 +1373,14 @@ namespace at::terrain {
         renderer.terrainLayer = static_cast<i32>(layerIndex);
         // luka: the same condition that marks the draw record greedy below picks the GREEDY shader build
         renderer.terrainGreedy = layerIndex == 0 && !shadowView && arenaUnits != EXTENDED_UNITS && greedyMeshing.load(std::memory_order_relaxed);
-        bool bound = renderer.bindState(arenaUnits == EXTENDED_UNITS ? renderer.layouts.extendedTerrain() : renderer.layouts.terrain(),
-                                        VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST);
+        bool bound = false;
+        try {
+            bound = renderer.bindState(arenaUnits == EXTENDED_UNITS ? renderer.layouts.extendedTerrain() : renderer.layouts.terrain(),
+                                       VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST);
+        } catch (const VulkanError &error) {
+            // the driver died on this layer's shader: the layer is missing, the others and the game go on
+            if (error.result != VK_ERROR_UNKNOWN) throw;
+        }
         renderer.terrainGreedy = false;
         renderer.terrainLayer = -1;
         if (!bound) return 0;

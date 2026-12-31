@@ -34,11 +34,16 @@ namespace at {
         /**
          * vkCreateGraphicsPipelines / vkCreateComputePipelines with this cache; any thread. On Windows an access
          * violation inside the driver's shader compiler does not end the game: the pipeline is made again without the
-         * cache and without optimization, and when that dies too the result is VK_ERROR_UNKNOWN.
+         * cache and without optimization, and when that dies too the result is VK_ERROR_UNKNOWN. A driver that died once
+         * may never answer again (it can have died with its lock held), so from then on it is asked on a thread of its
+         * own and only waited for RETRY_MS; after that no pipeline is made any more, VK_ERROR_UNKNOWN at once.
          */
         VkResult create(VkGraphicsPipelineCreateInfo info, VkPipeline *pipeline);
 
         VkResult create(VkComputePipelineCreateInfo info, VkPipeline *pipeline);
+
+        /** The driver died in a shader and did not answer the next time: what is not made yet is never made. */
+        [[nodiscard]] bool isStuck() const { return stuck.load(std::memory_order_acquire); }
 
         /** Ends the writer thread; nothing is written by itself after this. */
         void stop();
@@ -57,6 +62,7 @@ namespace at {
     private:
         // pipelines come in bursts (joining a world, a new shader pack); one write for the whole burst
         static constexpr u32 SAVE_DELAY_MS = 10'000;
+        static constexpr u32 RETRY_MS = 2'000;
         // a file that has collected more than this from old packs and settings is started over
         static constexpr std::size_t LARGEST_FILE = 128u << 20;
 
@@ -66,6 +72,9 @@ namespace at {
 
         template<typename Info, typename Call>
         VkResult guarded(Info &info, VkPipeline *pipeline, Call call);
+
+        template<typename Info, typename Call>
+        VkResult again(const Info &info, VkPipeline *pipeline, Call call);
 
         void faulted();
 
@@ -87,6 +96,7 @@ namespace at {
 
         // set for good once the driver died in a call with the cache: it may have left the cache half changed or locked
         std::atomic<bool> broken{false};
+        std::atomic<bool> stuck{false};
 
         std::atomic<u32> madeCount{0};
         std::atomic<u32> foundCount{0};

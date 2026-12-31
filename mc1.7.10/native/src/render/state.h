@@ -126,6 +126,12 @@ namespace at {
 
         void texturesChanged() { dirty |= TEXTURES; }
 
+        void replaceTexture(int unit, const Texture *from, Texture *to) {
+            if (bound[unit] != from) return;
+            bound[unit] = to;
+            dirty |= TEXTURES;
+        }
+
         void viewport(i32 x, i32 y, i32 width, i32 height) {
             viewportX = x;
             viewportY = y;

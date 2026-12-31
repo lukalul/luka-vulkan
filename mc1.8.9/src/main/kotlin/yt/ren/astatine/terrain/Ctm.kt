@@ -363,14 +363,42 @@ object Ctm {
 
     // ---------------------------------------------------------------- loading
 
+    /** Rules read and worked out for an atlas that is not in use yet. */
+    private class Ahead(val recipes: List<Recipe>, val baked: Baked)
+
+    private var ahead: Ahead? = null
+
+    /**
+     * Reads the rules of the packs behind [manager] and works them out for [atlas], on any thread. [use] hands the result to
+     * the next atlas reload and terrain table export. Found by name by mods that put an atlas together in the background.
+     */
     @JvmStatic
-    fun registerSprites(atlas: TextureAtlas, manager: ResourceManager) {
-        val loaded = try {
+    fun prepare(atlas: TextureAtlas, manager: ResourceManager, modelOf: java.util.function.Function<BlockState, BakedModel?>): Any {
+        val rules = read(manager)
+        val baked = bake(rules, atlas, { raw ->
+            Block.STATE_REGISTRY.get(raw)?.let { if (it.block.renderType == 3) modelOf.apply(it) else null }
+        }, { modelOf.apply(it) })
+        return Ahead(rules, baked)
+    }
+
+    /** Client thread; null forgets what [prepare] gave. */
+    @JvmStatic
+    fun use(prepared: Any?) {
+        ahead = prepared as? Ahead
+    }
+
+    private fun read(manager: ResourceManager): List<Recipe> =
+        // Video Settings > Connected textures; off also keeps the tiles out of the block sheet
+        if (System.getProperty("luka.connectedTextures") == "false") emptyList() else try {
             load(manager)
         } catch (throwable: Throwable) {
             log.warn("Could not read connected texture rules", throwable)
             emptyList()
         }
+
+    @JvmStatic
+    fun registerSprites(atlas: TextureAtlas, manager: ResourceManager) {
+        val loaded = ahead?.recipes ?: read(manager)
         var images = 0
         for (recipe in loaded) {
             for (tile in recipe.tiles) {
@@ -761,7 +789,13 @@ object Ctm {
     private val EMPTY_FACES = arrayOfNulls<Array<Binding>>(6)
 
     fun bake(atlas: TextureAtlas, modelOf: (Int) -> BakedModel?, modelOfState: (BlockState) -> BakedModel?): Baked {
-        val current = recipes
+        val ready = ahead
+        ahead = null
+        if (ready != null && ready.recipes === recipes) return ready.baked
+        return bake(recipes, atlas, modelOf, modelOfState)
+    }
+
+    private fun bake(current: List<Recipe>, atlas: TextureAtlas, modelOf: (Int) -> BakedModel?, modelOfState: (BlockState) -> BakedModel?): Baked {
         if (current.isEmpty()) return Baked(arrayOfNulls(STATES), IdentityHashMap(), FloatArray(0))
         return try {
             Baker(atlas, current).run(modelOf, modelOfState)
@@ -830,7 +864,7 @@ object Ctm {
 
             class Variant(val state: BlockState, val raw: Int, val faces: Array<IntArray>)
             val variants = ArrayList<Variant>()
-            for (block in Block.REGISTRY) {
+            for (block in TerrainTables.blocks()) {
                 if (block.renderType != 3) continue
                 for (state in block.stateDefinition().all()) {
                     val raw = Block.STATE_REGISTRY.getId(state)

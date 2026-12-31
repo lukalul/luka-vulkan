@@ -88,6 +88,10 @@ namespace at::op {
         FRAMEBUFFER_COPY = 134, // luka: glBlitFramebuffer
         RENDER_SCALE_BEGIN = 135, // luka: render scale (Renderer::renderScaleBegin)
         RENDER_SCALE_END = 136,
+        POSE_BEGIN = 138, // luka: recorded bodies (render/poses.h)
+        POSE_END = 139,
+        POSE_SHOW = 140,
+        POSE_FREE = 141,
         FINISH_SHEET = 137, // luka: sends a picture still being put together (Renderer::finishSheet)
     };
 
@@ -141,7 +145,7 @@ namespace at::op {
         i32 y;
         u32 width;
         u32 height;
-        u32 pad;
+        u32 take; // Renderer::takePicture: 1 what is drawn next replaces the whole target, 2 it goes to another target first
     };
 
     struct Blit {
@@ -169,6 +173,17 @@ namespace at::op {
 
     struct Flag {
         u32 value;
+        u32 pad;
+    };
+
+    struct PoseEnd {
+        i32 which;
+        u32 good;
+    };
+
+    struct PoseShow {
+        u32 id;
+        float x, y, z, share;
         u32 pad;
     };
 

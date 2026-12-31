@@ -7,7 +7,7 @@
 
 namespace at::flags {
     namespace {
-        const char *const NAMES[COUNT] = {"RASTER_CULL", "RASTER_BUDGET_US", "SPLIT", "DIRECT", "NEAR_FIRST", "PRESENT_EVERY", "PRESENT_DEFER", "FAIL_PICTURES", "FAIL_TERRAIN", "FAIL_SCALE", "CIRCLE", "PRESENT_GAP_US", "GROUP_LIGHT", "WHOLE_SHEETS", "LATENCY", "LATENCY_TRACE", "SCREEN_HOLD", "SCREEN_US"};
+        const char *const NAMES[COUNT] = {"RASTER_CULL", "RASTER_BUDGET_US", "SPLIT", "DIRECT", "NEAR_FIRST", "PRESENT_EVERY", "PRESENT_DEFER", "FAIL_PICTURES", "FAIL_TERRAIN", "FAIL_SCALE", "CIRCLE", "PRESENT_GAP_US", "GROUP_LIGHT", "WHOLE_SHEETS", "LATENCY", "LATENCY_TRACE", "SCREEN_HOLD", "SCREEN_US", "FAST_SMALL"};
 
         int initial(Id id) {
             auto env = [](const char *name) -> const char * { return std::getenv(name); };
@@ -43,18 +43,11 @@ namespace at::flags {
                     return v ? std::max(std::atoi(v), 1) : 1;
                 }
                 case PRESENT_DEFER: {
-                    // Windows only by default (2026-12-09): it was measured there, where the screen gives a window
-                    // image back ~190 us after showing it. Its fence path makes the CPU wait for that image every
-                    // frame, and on Linux (NVIDIA) frame rates dropped with the build that first brought it there.
-                    // Linux keeps the plain acquire, where only the GPU waits. ASTATINE_PRESENT_DEFER=1 or 0 forces it.
+                    // Off by default: every frame that is drawn and counted is also handed to the screen. 1 lets fast
+                    // frames whose window image is not free yet go unshown (with PRESENT_GAP_US and SCREEN_HOLD),
+                    // which draws more frames a second than are shown. Only to compare.
                     const char *v = env("ASTATINE_PRESENT_DEFER");
-                    if (v && std::strcmp(v, "0") == 0) return 0;
-                    if (v && *v) return 1;
-#ifdef _WIN32
-                    return 1;
-#else
-                    return 0;
-#endif
+                    return v && *v && std::strcmp(v, "0") != 0 ? 1 : 0;
                 }
                 case PRESENT_GAP_US: {
                     // Windows charges every shown frame ~150-300 us on the GPU queue (windowed present), so above a
@@ -88,6 +81,10 @@ namespace at::flags {
                 case CIRCLE: {
                     const char *v = env("ASTATINE_CIRCLE");
                     return v && (std::strcmp(v, "0") == 0 || std::strcmp(v, "off") == 0) ? 0 : 1;
+                }
+                case FAST_SMALL: {
+                    const char *v = env("ASTATINE_FAST_SMALL");
+                    return v && (std::strcmp(v, "1") == 0 || std::strcmp(v, "on") == 0) ? 1 : 0;
                 }
                 case FAIL_TERRAIN: {
                     const char *v = env("ASTATINE_FAIL_TERRAIN");

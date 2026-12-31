@@ -16,7 +16,7 @@ namespace at::flags {
         DIRECT,           // ASTATINE_DIRECT: 1 = draw straight into the window when possible (default)
         NEAR_FIRST,       // ASTATINE_ORDER: 1 = solid sections nearest first (default), 0 = buffer order ("buffer")
         PRESENT_EVERY,    // ASTATINE_PRESENT_EVERY: diagnostic, show only every Nth frame (default 1)
-        PRESENT_DEFER,    // ASTATINE_PRESENT_DEFER: 1 = a fast frame whose window image is not free yet is not shown (default)
+        PRESENT_DEFER,    // ASTATINE_PRESENT_DEFER: 0 = every frame is shown (default), 1 = a fast frame whose window image is not free yet is not shown
         FAIL_PICTURES,    // rig test: the next N pictures of 512x512 or more made for mods fail as if the PC were out of memory
         LEAF_CULL,        // ASTATINE_LEAF_CULL: 1 = leaf faces get the normal face test (default), 0 = all drawn as before
         FAR_GRASS,        // ASTATINE_FAR_GRASS: 1 = past LEAF_LOD, greedy-meshed blocks with random variants use the first (default)
@@ -24,7 +24,7 @@ namespace at::flags {
         FAIL_TERRAIN,     // rig test: the next N new terrain buffers fail as if the graphics card were out of memory
         FAIL_SCALE,       // rig test: the next N render scale pictures fail the same way
         CIRCLE,           // ASTATINE_CIRCLE: 1 = no terrain past the render distance in any direction (default), 0 = the whole square
-        PRESENT_GAP_US,   // ASTATINE_PRESENT_GAP_US: fast frames are shown at most once per this many us (default 1000, 0 off)
+        PRESENT_GAP_US,   // ASTATINE_PRESENT_GAP_US: with PRESENT_DEFER=1 fast frames are shown at most once per this many us (default 1000, 0 off)
         GROUP_LIGHT,      // ASTATINE_GROUP_LIGHT: 1 = neighbouring draws that only add light (glint) are sorted by state (default), 0 = drawn as they came
         SOLID_FACES,      // ASTATINE_SOLID_FACES: 1 = faces without holes of see-through blocks join the solid layer (default); meshes built later
         MERGE_NEAR,       // ASTATINE_MERGE_NEAR: 1 = equal solid faces are joined at any distance, 0 = only past LEAF_LOD (default); meshes built later
@@ -34,6 +34,7 @@ namespace at::flags {
         LATENCY_TRACE,    // diagnostic: 1 = print the time from a frame's start to the card being done with it (needs low latency on)
         SCREEN_HOLD,      // ASTATINE_SCREEN_HOLD: 1 = no waiting for a screen that takes images only at its refresh (default), 0 = wait (to compare)
         SCREEN_US,        // rig test: act like a screen that gives images back every N us (0 = off)
+        FAST_SMALL,       // ASTATINE_FAST_SMALL: 1 = small draws cheaper: state found once, record written once, quick sines (default)
         COUNT
     };
 

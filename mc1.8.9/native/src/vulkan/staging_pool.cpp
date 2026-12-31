@@ -31,7 +31,8 @@ namespace at {
         try {
             allocate.memoryTypeIndex = device.memoryType(requirements.memoryTypeBits,
                                                          VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
-                                                         VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+                                                         VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                                                         device.cachedStreams() ? device.streamMemory() : 0);
         } catch (const Error &) {
             // no memory type fits: the pool cannot grow (this also runs on the sort thread, where nothing may escape)
             vkDestroyBuffer(device.handle, block.buffer, nullptr);

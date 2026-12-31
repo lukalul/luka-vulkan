@@ -193,6 +193,10 @@ namespace at {
         if (const char *keep = std::getenv("ASTATINE_DIRECT_KEEP_MS")) {
             directKeepNanos = static_cast<u64>(std::strtoull(keep, nullptr, 10)) * 1'000'000;
             directKeepDefault = directKeepNanos.load();
+        } else if (device.vendorId == QUALCOMM) {
+            // a chip that draws in tiles pays for the copy with the whole picture written out and read back
+            directKeepNanos = 100'000'000;
+            directKeepDefault = directKeepNanos.load();
         }
         passesStep.done();
         crash::Step prewarmStep("pipeline cache");
@@ -219,7 +223,14 @@ namespace at {
     Renderer::~Renderer() {
         Context &context = *contextValue;
         context.pipelines->stop();
+        if (std::getenv("ASTATINE_TEST_OPEN_FRAME")) ensureRecording(); // rig switch: close in the middle of a frame
         context.device->waitIdle();
+        if (recording) {
+            // A frame was started and never sent (the game closes in the middle of one). Its fence was reset, and the waits
+            // below would stand for 30 seconds and then end in a crash: an empty submission signals it.
+            vkQueueSubmit(context.device->queue, 0, nullptr, frame->fence);
+            recording = false;
+        }
         try {
             context.pipelines->save();
         } catch (const std::exception &error) {
@@ -436,6 +447,7 @@ namespace at {
     }
 
     void Renderer::updateDirect(bool shown) {
+        endTaken();
         Framebuffer *next = directNext;
         directNext = nullptr;
         // More than one full-window copy in a frame means the pictures are layered: keep copying then
@@ -477,6 +489,11 @@ namespace at {
         for (int unit = 0; next && unit < RenderState::UNITS; unit++) {
             if (state.boundTexture(unit) == &next->texture) next = nullptr;
         }
+        // An effect reads the finished world and draws over all of it: the next frame's world goes into the picture
+        // and the rest into the window (takePicture)
+        splitPicture = takenThisFrame ? next : nullptr;
+        if (takenThisFrame) next = nullptr;
+        takenThisFrame = false;
         if (next == direct) return;
         direct = next;
         DrawTarget *wanted = requested == direct ? surface.get() : requested;
@@ -491,6 +508,49 @@ namespace at {
     void Renderer::directResolve() {
         directHold = 240;
         directCopyBack();
+    }
+
+    // An effect wants what is drawn so far as a texture (the one bound to the active unit) and will then draw over the
+    // whole target. When this frame was started for it (splitPicture), nothing is copied: the picture itself stands in
+    // for the texture until the end of the frame and everything from here on goes straight into the window. An effect
+    // that reads it only while it draws into another target (elsewhere) needs no copy in any other frame either, as long
+    // as there is a picture. Otherwise it is a plain copy.
+    void Renderer::takePicture(u32 width, u32 height, bool elsewhere) {
+        Texture *texture = state.activeBoundTexture();
+        if (!texture) return;
+        Framebuffer *split = splitPicture;
+        splitPicture = nullptr;
+        takenThisFrame = true;
+        GpuImage *image = texture->image;
+        auto *picture = target == surface.get() || takenAs || scaleSource || externalPass || requested != target
+                            ? nullptr
+                            : static_cast<Framebuffer *>(target);
+        if (!picture || !picture->color || !image || texture->renderTarget || image->format != picture->color->format ||
+            width != picture->width() || height != picture->height() || texture->width() != width ||
+            texture->height() != height) picture = nullptr;
+        bool window = picture && picture == split && !direct && width == surface->width() && height == surface->height();
+        if (!picture || (!window && !elsewhere)) {
+            copyFromTarget(texture, 0, 0, 0, 0, 0, width, height);
+            return;
+        }
+        crash::note("take picture", width, height, window);
+        ensureRecording();
+        endPass();
+        takenAs = texture;
+        takenFrom = picture;
+        for (int unit = 0; unit < RenderState::UNITS; unit++) state.replaceTexture(unit, texture, &picture->texture);
+        if (!window) return;
+        direct = picture;
+        switchTarget(surface.get());
+        state.dirty |= RenderState::VIEWPORT | RenderState::ENVIRONMENT;
+    }
+
+    // The effect's texture is itself again
+    void Renderer::endTaken() {
+        if (!takenAs) return;
+        for (int unit = 0; unit < RenderState::UNITS; unit++) state.replaceTexture(unit, &takenFrom->texture, takenAs);
+        takenAs = nullptr;
+        takenFrom = nullptr;
     }
 
     // Copies what the window holds so far into the picture that is drawn straight into it. Only possible while
@@ -566,8 +626,10 @@ namespace at {
             scaleSource = nullptr;
             if (target == scaleTarget) bindTarget(surface.get());
         }
+        if (takenFrom == framebuffer) endTaken();
         if (direct == framebuffer) direct = nullptr;
         if (directNext == framebuffer) directNext = nullptr;
+        if (splitPicture == framebuffer) splitPicture = nullptr;
         if (requested == framebuffer) requested = target;
         if (target == framebuffer) {
             endPass();
@@ -576,6 +638,7 @@ namespace at {
         }
         // luka: a slot may still hold this picture; the next draw that reads the slot would touch freed memory
         state.forget(&framebuffer->texture);
+        poseForget(&framebuffer->texture);
         framebuffer->texture.detach();
         framebuffers.erase(framebuffer);
         defer([framebuffer] { delete framebuffer; });
@@ -743,6 +806,10 @@ namespace at {
         ensureRecording();
         reserve(0);
         if (!beginPass()) return;
+        if (poses.recording) {
+            poseDraw(const_cast<Mesh *>(mesh), plan.topology, plan.vertexCount, flat);
+            return;
+        }
         if (capturing && !externalPass) {
             const GeometryPool *pool = mesh->pool;
             if (pool->positions) {
@@ -798,6 +865,10 @@ namespace at {
     }
 
     void Renderer::releaseMesh(Mesh *mesh) {
+        if (mesh->recorded) {
+            mesh->released = true; // when the last recording lets go
+            return;
+        }
         GeometryArena *geometry = contextValue->geometry.get();
         defer([geometry, mesh] { GeometryArena::release(mesh); });
     }
@@ -910,7 +981,7 @@ namespace at {
 
     bool Renderer::keepsSheets() const {
         int mode = flags::get(flags::WHOLE_SHEETS);
-        return mode == 2 || (mode == 1 && contextValue->device->vendorId == 0x5143);
+        return mode == 2 || (mode == 1 && contextValue->device->vendorId == QUALCOMM);
     }
 
     bool Renderer::addToKept(Texture *texture, u32 level, i32 x, i32 y, u32 width, u32 height, const u8 *source) {
@@ -949,6 +1020,7 @@ namespace at {
             if (!one.waiting) continue;
             one.waiting = false;
             u32 copies = 0;
+            std::vector<SheetPart> parts;
             for (u32 level = 0; level < one.image->levels; level++) {
                 std::vector<u8> &changed = one.changed[level];
                 if (changed.empty()) continue;
@@ -961,20 +1033,13 @@ namespace at {
                         while (end < across && changed[u64(row) * across + end]) changed[u64(row) * across + end++] = 0;
                         u32 x = column * SHEET_CELL, y = row * SHEET_CELL;
                         u32 width = std::min(end * SHEET_CELL, levelWidth) - x, rows = std::min(SHEET_CELL, levelHeight - y);
-                        u64 rowBytes = u64(width) * 4;
-                        VkBuffer buffer;
-                        u64 offset;
-                        u8 *address = stage(rowBytes * rows, buffer, offset);
-                        const u8 *pixels = one.pixels.get() + one.offsets[level];
-                        for (u32 line = 0; line < rows; line++) {
-                            std::memcpy(address + line * rowBytes, pixels + (u64(y + line) * levelWidth + x) * 4, rowBytes);
-                        }
-                        copyStaged(one.texture, level, static_cast<i32>(x), static_cast<i32>(y), width, rows, buffer, offset);
+                        parts.push_back({level, x, y, width, rows});
                         copies++;
                         column = end;
                     }
                 }
             }
+            copyParts(one, parts);
             static u32 printed = 0;
             if (one.pieces > 256 && printed < 4) {
                 printed++;
@@ -996,9 +1061,18 @@ namespace at {
         GpuImage *image = done.image;
         if (done.texture->image != image) return;
         u32 copies = 0;
+        const bool together = keepsSheets();
+        std::vector<SheetPart> parts;
         for (u32 level = 0; level < image->levels; level++) {
             u32 width = std::max(image->width >> level, 1u);
             u64 rowBytes = u64(width) * 4;
+            if (together) {
+                if (done.top[level] < done.bottom[level]) {
+                    parts.push_back({level, 0, done.top[level], width, done.bottom[level] - done.top[level]});
+                    copies++;
+                }
+                continue;
+            }
             u32 strip = static_cast<u32>(std::max<u64>(SHEET_STRIP / rowBytes, 1));
             for (u32 y = done.top[level]; y < done.bottom[level]; y += strip) {
                 u32 rows = std::min(strip, done.bottom[level] - y);
@@ -1010,6 +1084,7 @@ namespace at {
                 copies++;
             }
         }
+        copyParts(done, parts);
         crash::note("sent a sheet", image->width, image->height, done.pieces, copies);
         static u32 printed = 0;
         if (printed++ < 8) {
@@ -1022,6 +1097,55 @@ namespace at {
         if (keepsSheets() && held <= SHEET_BYTES) {
             done.pieces = 0;
             kept.push_back(std::move(done));
+        }
+    }
+
+    /*
+     * All changed places of a sheet in one copy command. The Qualcomm driver takes memory for the whole picture with every
+     * copy command: 26 of them into a 4096x4096 sheet in one submission ended with "out of host memory".
+     */
+    void Renderer::copyParts(const Sheet &from, const std::vector<SheetPart> &parts) {
+        if (parts.empty()) return;
+        Texture *texture = from.texture;
+        GpuImage *image = from.image;
+        u64 bytes = 0;
+        for (const SheetPart &part: parts) bytes += u64(part.width) * part.height * 4;
+        VkBuffer buffer;
+        u64 offset;
+        u8 *address = stage(bytes, buffer, offset);
+        std::vector<VkBufferImageCopy> regions;
+        regions.reserve(parts.size());
+        for (const SheetPart &part: parts) {
+            u32 levelWidth = std::max(image->width >> part.level, 1u);
+            u64 rowBytes = u64(part.width) * 4;
+            const u8 *pixels = from.pixels.get() + from.offsets[part.level];
+            for (u32 line = 0; line < part.height; line++) {
+                std::memcpy(address + line * rowBytes, pixels + (u64(part.y + line) * levelWidth + part.x) * 4, rowBytes);
+            }
+            VkBufferImageCopy region{};
+            region.bufferOffset = offset;
+            region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, part.level, 0, 1};
+            region.imageOffset = {static_cast<i32>(part.x), static_cast<i32>(part.y), 0};
+            region.imageExtent = {part.width, part.height, 1};
+            regions.push_back(region);
+            address += rowBytes * part.height;
+            offset += rowBytes * part.height;
+        }
+        const bool inlineCopy = texture->usedSerial == serial;
+        if (inlineCopy) endPass();
+        VkCommandBuffer commands = inlineCopy ? main : setup;
+        (inlineCopy ? mainCopies : setupCopies)++;
+        if (VkImageLayout old = inlineCopy ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : texture->layout; old != VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL) {
+            imageBarrier(commands, image->handle, VK_IMAGE_ASPECT_COLOR_BIT, image->levels, old, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        }
+        vkCmdCopyBufferToImage(commands, buffer, image->handle, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                               static_cast<u32>(regions.size()), regions.data());
+        if (inlineCopy) {
+            imageBarrier(main, image->handle, VK_IMAGE_ASPECT_COLOR_BIT, image->levels, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        } else {
+            texture->layout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+            track(texture);
         }
     }
 
@@ -1654,6 +1778,7 @@ namespace at {
         frame = frames[frameIndex].get();
         {
             prof::Scope timed(prof::FENCE_WAIT);
+            SlowStep slow("waiting for the graphics card to finish earlier frames");
             frame->await();
             // luka: slow frames keep the old two-in-flight pacing (see LOW_DELAY_NANOS). The slots after this one
             // hold the oldest to the newest frame; all but the newest one or two are waited for.
@@ -1769,7 +1894,10 @@ namespace at {
             timeline.pSignalSemaphoreValues = sync.signalValues;
             info.pNext = &timeline;
         }
-        check(vkQueueSubmit(contextValue->device->queue, 1, &info, frame->fence), "vkQueueSubmit");
+        {
+            SlowStep slow("handing the frame to the driver");
+            check(vkQueueSubmit(contextValue->device->queue, 1, &info, frame->fence), "vkQueueSubmit");
+        }
         if (prof::enabled) frame->submitNanos = prof::now();
         recording = false;
     }
@@ -1831,7 +1959,8 @@ namespace at {
         }
         Context &context = *contextValue;
         auto *temporary = new GpuBuffer(*context.device, *context.allocator, bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                                        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+                                        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                                        context.device->cachedStreams() ? context.device->streamMemory() : 0);
         defer([temporary] { delete temporary; });
         buffer = temporary->handle;
         offset = 0;
@@ -1860,6 +1989,8 @@ namespace at {
         info.clearValueCount = depthIndex + 1;
         info.pClearValues = clearValues;
         vkCmdBeginRenderPass(main, &info, VK_SUBPASS_CONTENTS_INLINE);
+        prof::count(prof::PART + prof::N_PASSES, 1);
+        if (colorLoad == VK_ATTACHMENT_LOAD_OP_LOAD) prof::count(prof::PART + prof::N_LOADS, 1);
         target->passStarted();
         pendingClear = 0;
         passActive = true;
@@ -1924,7 +2055,12 @@ namespace at {
                 static_cast<u64>(state.colorMaskValue) << key::COLOR_MASK_SHIFT),
             VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP, target->pass.id, layout.id);
         resolveTextures();
-        bindPipeline(contextValue->pipelines->get(pipelineKey, layout, target->pass));
+        try {
+            bindPipeline(contextValue->pipelines->get(pipelineKey, layout, target->pass));
+        } catch (const VulkanError &error) {
+            if (error.result != VK_ERROR_UNKNOWN) throw;
+            return; // the driver died on this shader: nothing is cleared
+        }
         VkViewport viewport{0, 0, static_cast<float>(target->width()), static_cast<float>(target->height()), 0, 1};
         vkCmdSetViewport(main, 0, 1, &viewport);
         setVertexBuffers(stream->handle(), positions, VK_NULL_HANDLE, 0);
@@ -2065,9 +2201,14 @@ namespace at {
         recordStage = stage;
         u64 offset = records->allocate(sizeof(DrawRecord), sizeof(DrawRecord));
         bool bindless = contextValue->textures->bindless();
-        writeRecord(reinterpret_cast<DrawRecord *>(records->address(offset)), textureFlags | (fogOff ? FOG_OFF_FLAG : 0u),
+        // put together in ordinary memory and copied over once: the table lies in memory that is slow to write in pieces
+        DrawRecord local{};
+        auto *table = reinterpret_cast<DrawRecord *>(records->address(offset));
+        bool fast = flags::get(flags::FAST_SMALL) != 0;
+        writeRecord(fast ? &local : table, textureFlags | (fogOff ? FOG_OFF_FLAG : 0u),
                     bindless ? static_cast<i32>(textureHandles[0]) : 0,
                     bindless ? static_cast<i32>(textureHandles[1]) : 0);
+        if (fast) std::memcpy(table, &local, sizeof(DrawRecord));
         recordIndex = static_cast<i64>(offset / sizeof(DrawRecord));
         state.dirty &= ~RenderState::TRANSFORM;
         return static_cast<u32>(recordIndex);
@@ -2167,6 +2308,27 @@ namespace at {
         return dynamic;
     }
 
+    void Renderer::drawOrder(u64 pipelineState, bool &ordered, bool &addsLight) {
+        u32 compare = static_cast<u32>(pipelineState >> key::COMPARE_SHIFT) & 7;
+        ordered = (pipelineState & (key::BLEND | key::LOGIC_OP)) != 0 ||
+                       (pipelineState & key::DEPTH_TEST) == 0 || (pipelineState & key::DEPTH_WRITE) == 0 ||
+                       compare == static_cast<u32>(0x0202 - gl::NEVER);
+        // glint: colour + what was there, no depth written. Adding is the same in any order, and nothing in between changes
+        // which pixels pass the depth test.
+        constexpr u32 ONE = 1; // VK_BLEND_FACTOR_ONE
+        auto readsTarget = [](u32 factor) {
+            return factor == VK_BLEND_FACTOR_DST_COLOR || factor == VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR ||
+                   factor == VK_BLEND_FACTOR_DST_ALPHA || factor == VK_BLEND_FACTOR_ONE_MINUS_DST_ALPHA ||
+                   factor == VK_BLEND_FACTOR_SRC_ALPHA_SATURATE;
+        };
+        addsLight = (pipelineState & key::BLEND) != 0 &&
+                         (pipelineState & (key::DEPTH_WRITE | key::LOGIC_OP | key::BLEND_MAX)) == 0 &&
+                         key::field(pipelineState, key::DESTINATION_COLOR_SHIFT, 5) == ONE &&
+                         key::field(pipelineState, key::DESTINATION_ALPHA_SHIFT, 5) == ONE &&
+                         !readsTarget(key::field(pipelineState, key::SOURCE_COLOR_SHIFT, 5)) &&
+                         !readsTarget(key::field(pipelineState, key::SOURCE_ALPHA_SHIFT, 5));
+    }
+
     void Renderer::capture(const VertexLayout &layout, u32 topology, VkBuffer first, u64 firstOffset, VkBuffer second,
                            u64 secondOffset, u32 firstVertex, u32 vertices, bool flat) {
         Context &context = *contextValue;
@@ -2180,6 +2342,20 @@ namespace at {
             state.dirty &= ~RenderState::ENVIRONMENT;
         }
         u64 pipelineState = state.pipelineState();
+        u32 quads = vertices / 4;
+        if (flags::get(flags::FAST_SMALL) && lastCapture.valid && !(state.dirty & ~RenderState::TRANSFORM) &&
+            lastCapture.first == first && lastCapture.firstOffset == firstOffset && lastCapture.second == second &&
+            lastCapture.secondOffset == secondOffset && lastCapture.pipelineState == pipelineState &&
+            lastCapture.target == target && lastCapture.layoutId == layout.id && lastCapture.topology == topology &&
+            lastCapture.flat == flat) {
+            u32 drawRecord = record();
+            for (u32 quad = 0; quad < quads;) {
+                u32 run = std::min(MAX_QUADS, quads - quad);
+                packets.push_back({lastPacketState, run * 6, firstVertex + quad * 4, drawRecord, lastCapture.ordered, lastCapture.addsLight});
+                quad += run;
+            }
+            return;
+        }
         VkPipeline pipeline = context.pipelines->get(key::draw(pipelineState, topology, target->pass.id, layout.id), layout,
                                                      target->pass);
         constexpr u32 DYNAMIC = RenderState::VIEWPORT | RenderState::LINE_WIDTH | RenderState::DEPTH_BIAS;
@@ -2191,24 +2367,8 @@ namespace at {
         }
         state.dirty &= ~(DYNAMIC | RenderState::PIPELINE);
         u32 drawRecord = record();
-        u32 compare = static_cast<u32>(pipelineState >> key::COMPARE_SHIFT) & 7;
-        bool ordered = (pipelineState & (key::BLEND | key::LOGIC_OP)) != 0 ||
-                       (pipelineState & key::DEPTH_TEST) == 0 || (pipelineState & key::DEPTH_WRITE) == 0 ||
-                       compare == static_cast<u32>(0x0202 - gl::NEVER);
-        // glint: colour + what was there, no depth written. Adding is the same in any order, and nothing in between changes
-        // which pixels pass the depth test.
-        constexpr u32 ONE = 1; // VK_BLEND_FACTOR_ONE
-        auto readsTarget = [](u32 factor) {
-            return factor == VK_BLEND_FACTOR_DST_COLOR || factor == VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR ||
-                   factor == VK_BLEND_FACTOR_DST_ALPHA || factor == VK_BLEND_FACTOR_ONE_MINUS_DST_ALPHA ||
-                   factor == VK_BLEND_FACTOR_SRC_ALPHA_SATURATE;
-        };
-        bool addsLight = (pipelineState & key::BLEND) != 0 &&
-                         (pipelineState & (key::DEPTH_WRITE | key::LOGIC_OP | key::BLEND_MAX)) == 0 &&
-                         key::field(pipelineState, key::DESTINATION_COLOR_SHIFT, 5) == ONE &&
-                         key::field(pipelineState, key::DESTINATION_ALPHA_SHIFT, 5) == ONE &&
-                         !readsTarget(key::field(pipelineState, key::SOURCE_COLOR_SHIFT, 5)) &&
-                         !readsTarget(key::field(pipelineState, key::SOURCE_ALPHA_SHIFT, 5));
+        bool ordered, addsLight;
+        drawOrder(pipelineState, ordered, addsLight);
         u32 dynamicIndex = static_cast<u32>(dynamicStates.size() - 1);
         PacketState packetState{pipeline, {first, second}, {firstOffset, second ? secondOffset : 0}, dynamicIndex, flat};
         if (packetStates.empty() || !(packetStates[lastPacketState] == packetState)) {
@@ -2223,7 +2383,7 @@ namespace at {
                 packetStates.push_back(packetState);
             }
         }
-        u32 quads = vertices / 4;
+        lastCapture = {true, target, layout.id, topology, first, second, firstOffset, secondOffset, flat, pipelineState, ordered, addsLight};
         for (u32 quad = 0; quad < quads;) {
             u32 run = std::min(MAX_QUADS, quads - quad);
             packets.push_back({lastPacketState, run * 6, firstVertex + quad * 4, drawRecord, ordered, addsLight});
@@ -2307,6 +2467,8 @@ namespace at {
         submitBatch();
         packets.clear();
         packetStates.clear();
+        poses.packetAge++;
+        lastCapture.valid = false;
         lastPacketState = 0;
         dynamicStates.clear();
         batchSource = nullptr;
@@ -2438,16 +2600,17 @@ namespace at {
         std::string places;
         for (auto &[stream, stride, count, small, name]: tables) {
             std::unique_ptr<FrameStream> made;
+            u64 behind = &stream == &records ? Poses::TABLE_RECORDS * sizeof(DrawRecord) : 0; // recorded bodies (render/poses.h)
             const char *place = full ? "card, full size" : "card";
             try {
                 made = std::make_unique<FrameStream>(device, allocator, (full ? count : small) * stride, FRAMES,
-                                                     VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0, true);
+                                                     VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, behind, true);
                 if (!full) smallTables = true;
             } catch (const std::exception &) {
                 // no room there: any memory
             }
             if (!made) {
-                made = std::make_unique<FrameStream>(device, allocator, count * stride, FRAMES, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+                made = std::make_unique<FrameStream>(device, allocator, count * stride, FRAMES, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, behind);
                 place = "any";
             }
             stream = std::move(made);
@@ -2463,6 +2626,7 @@ namespace at {
         if (!smallTables) return;
         vkDeviceWaitIdle(contextValue->device->handle);
         createTables(true);
+        poseTableLost();
         writeFrameSet();
     }
 

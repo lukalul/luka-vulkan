@@ -31,7 +31,9 @@ namespace at::prof {
     enum Part : int { SETUP_RECENTER = 0, SETUP_CULL = 1, SETUP_VISIBLE = 2, PUBLISH_COPY = 3, PUBLISH_SCHEDULE = 4,
                       DRAW_PREPARE = 5, DRAW_WALK = 6, DRAW_ORDER = 7, DRAW_EMIT = 8, DRAW_BIND = 9, DRAW_ALLOC = 10, DRAW_RECORD = 11,
                       // counts, not times: entries per frame (shown in the place of microseconds)
-                      N_LIST = 12, N_VISIBLE = 13, N_ORDERED = 14, N_DRAWN = 15, N_RANGES = 16, N_VERTS = 17, PART_KINDS = 18 };
+                      N_LIST = 12, N_VISIBLE = 13, N_ORDERED = 14, N_DRAWN = 15, N_RANGES = 16, N_VERTS = 17,
+                      // render passes, and those that load the picture back first (dear on chips that draw in tiles)
+                      N_PASSES = 18, N_LOADS = 19, PART_KINDS = 20 };
 
     extern bool enabled;
     // luka: longest time between two shown frames in the window being logged, and shown frames in it (presented())

@@ -50,6 +50,22 @@ object Native {
     @JvmStatic
     external fun setReplayRendering(on: Boolean)
 
+    // luka: recorded bodies (render/poses.h)
+    @JvmStatic
+    external fun posesPossible(): Boolean
+
+    @JvmStatic
+    external fun poseBegin(id: Int)
+
+    @JvmStatic
+    external fun poseEnd(which: Int, good: Boolean)
+
+    @JvmStatic
+    external fun poseShow(id: Int, x: Float, y: Float, z: Float, share: Float)
+
+    @JvmStatic
+    external fun poseFree(id: Int)
+
     @JvmStatic
     external fun beginCapture()
 
@@ -173,6 +189,10 @@ object Native {
 
     @JvmStatic
     external fun copyFromTarget(level: Int, destinationX: Int, destinationY: Int, x: Int, y: Int, width: Int, height: Int)
+
+    /** luka: copyFromTarget of the whole target into the bound texture, for an effect that then draws over all of it. */
+    @JvmStatic
+    external fun takePicture(width: Int, height: Int, elsewhere: Boolean)
 
     @JvmStatic
     external fun framebufferCreate(width: Int, height: Int, depth: Boolean): Long

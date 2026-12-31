@@ -71,6 +71,8 @@ namespace {
     // else (presenting, terrain, a submission) still ends the game with a report.
     bool skippable(at::u32 code, const at::Error &error) {
         using namespace at;
+        // a shader the driver died on: what it draws is missing, whatever command asked for it
+        if (code != op::PRESENT && std::strncmp(error.what(), "vkCreateGraphicsPipelines", 25) == 0) return true;
         switch (code) {
             case op::DRAW:
             case op::DRAW_MESH:
@@ -398,7 +400,7 @@ namespace at {
 
     void Renderer::skipNative(u32 code, const char *reason) {
         // a skipped copy or allocation leaves a picture empty: mods watching skippedPictures shrink or stop their effect
-        if (code != op::DRAW && code != op::DRAW_MESH) skippedPictures.fetch_add(1);
+        if (code != op::DRAW && code != op::DRAW_MESH && code != op::TERRAIN_DRAW) skippedPictures.fetch_add(1);
         crash::note("skipped a command", code);
         static std::atomic<u64> printed{0};
         u64 bit = 1ull << ((code - op::FIRST_NATIVE) & 63);
@@ -456,6 +458,22 @@ namespace at {
         if (!kept.empty() && code != op::TEXTURE_UPLOAD && code != op::TEXTURE_ALLOCATE && code != op::TERRAIN_UPLOAD) sendKept();
         switch (code) {
             case op::FINISH_SHEET: break;
+            case op::POSE_BEGIN:
+                poseBegin(load<op::Flag>(data).value);
+                break;
+            case op::POSE_END: {
+                auto command = load<op::PoseEnd>(data);
+                poseEnd(command.which, command.good != 0);
+                break;
+            }
+            case op::POSE_SHOW: {
+                auto command = load<op::PoseShow>(data);
+                poseShow(command.id, command.x, command.y, command.z, command.share);
+                break;
+            }
+            case op::POSE_FREE:
+                poseFree(load<op::Flag>(data).value);
+                break;
             case op::DRAW: {
                 auto command = load<op::Draw>(data);
                 draw(command.layout, command.mode, data + sizeof(op::Draw), command.count);
@@ -468,6 +486,7 @@ namespace at {
             }
             case op::TEXTURE_ALLOCATE: {
                 auto command = load<op::TextureAllocate>(data);
+                endTaken();
                 Texture *target = command.texture ? reinterpret_cast<Texture *>(command.texture) : state.activeBoundTexture();
                 if (!target) break;
                 u32 levels = static_cast<u32>(std::max(target->maxLevel, 0)) + 1;
@@ -476,6 +495,7 @@ namespace at {
             }
             case op::TEXTURE_UPLOAD: {
                 auto command = load<op::TextureUpload>(data);
+                if (!command.texture) endTaken();
                 Texture *target = command.texture ? reinterpret_cast<Texture *>(command.texture) : state.activeBoundTexture();
                 if (!target) break;
                 uploadTexture(target, command.level, command.x, command.y, command.width, command.height,
@@ -498,11 +518,14 @@ namespace at {
                 break;
             }
             case op::TEXTURE_DETACH:
+                if (reinterpret_cast<Texture *>(load<op::Handle>(data).value) == takenAs) endTaken();
                 reinterpret_cast<Texture *>(load<op::Handle>(data).value)->detach();
                 break;
             case op::COPY_FROM_TARGET: {
                 auto command = load<op::CopyFromTarget>(data);
-                if (Texture *texture = state.activeBoundTexture()) {
+                if (command.take) {
+                    takePicture(command.width, command.height, command.take == 2);
+                } else if (Texture *texture = state.activeBoundTexture()) {
                     copyFromTarget(texture, command.level, command.destinationX, command.destinationY, command.x,
                                    command.y, command.width, command.height);
                 }
@@ -691,7 +714,8 @@ namespace at {
                     break;
                 case op::BIND_TEXTURE:
                     if (direct && reinterpret_cast<Texture *>(p(0)) == &direct->texture) directResolve();
-                    s.bindTexture(reinterpret_cast<Texture *>(p(0)));
+                    s.bindTexture(takenAs && reinterpret_cast<Texture *>(p(0)) == takenAs ? &takenFrom->texture
+                                                                                        : reinterpret_cast<Texture *>(p(0)));
                     slots = 2;
                     break;
                 case op::SHADE_MODEL: s.shadeModel(i(0));

@@ -244,6 +244,19 @@ public final class GLCompat {
 		}
 	}
 
+	/**
+	 * luka: like glCopyTexSubImage2D of the whole target into the bound texture (RGBA8, same size), for an effect that then
+	 * draws over every pixel. The renderer can hand over the picture without copying it. Do not upload to the texture or
+	 * delete it before the frame ends. {@code elsewhere}: it is only read while drawing into another framebuffer.
+	 */
+	public static void takePicture(int width, int height, boolean elsewhere) {
+		if (GL.readFramebufferValue() != GL.framebufferValue()) {
+			glCopyTexSubImage2D(0x0DE1, 0, 0, 0, 0, 0, width, height);
+			return;
+		}
+		Native.takePicture(width, height, elsewhere);
+	}
+
 	// luka: what a texture holds, for mods that check an allocation (GL_TEXTURE_WIDTH and so on)
 	public static int glGetTexLevelParameteri(int target, int level, int name) {
 		int texture = TextureNames.current();
@@ -1478,6 +1491,8 @@ public final class GLCompat {
 	// ---- display lists: geometry only; state calls made while compiling apply immediately ----
 
 	private static final Map<Integer, List<long[]>> LISTS = new HashMap<>();
+	/** The same lists by number, for the low ones (all of them in practice): mesh, mode, mesh, mode... */
+	private static long[][] quick = new long[1024][];
 	private static int nextList = 1;
 	private static List<long[]> compiling;
 	private static int compilingId;
@@ -1499,11 +1514,25 @@ public final class GLCompat {
 	public static void glEndList() {
 		if (compiling == null) return;
 		LISTS.put(compilingId, compiling);
+		if (compilingId >= 0 && compilingId < 1 << 20) {
+			if (compilingId >= quick.length) quick = java.util.Arrays.copyOf(quick, Math.max(quick.length * 2, compilingId + 1));
+			long[] flat = new long[compiling.size() * 2];
+			for (int i = 0; i < compiling.size(); i++) {
+				flat[i * 2] = compiling.get(i)[0];
+				flat[i * 2 + 1] = compiling.get(i)[1];
+			}
+			quick[compilingId] = flat;
+		}
 		compiling = null;
 		if (compileAndExecute) glCallList(compilingId);
 	}
 
 	public static void glCallList(int list) {
+		if (list >= 0 && list < quick.length) {
+			long[] flat = quick[list];
+			if (flat != null) for (int i = 0; i < flat.length; i += 2) WorldDraws.drawMesh(flat[i], (int) flat[i + 1]);
+			return;
+		}
 		List<long[]> draws = LISTS.get(list);
 		if (draws == null) return;
 		for (int i = 0, n = draws.size(); i < n; i++) {
@@ -1517,6 +1546,7 @@ public final class GLCompat {
 	}
 
 	private static void release(int list) {
+		if (list >= 0 && list < quick.length) quick[list] = null;
 		List<long[]> draws = LISTS.remove(list);
 		if (draws == null) return;
 		for (long[] draw : draws) GL.releaseMesh(draw[0]);

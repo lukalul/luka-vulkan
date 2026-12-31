@@ -279,6 +279,7 @@ object GLState {
 
     @JvmStatic
     fun readMatrix(name: Int, destination: Long) {
+        PoseGate.touch() // a recorded body does not know yet where it will stand
         val stack = when (name) {
             MODELVIEW_MATRIX -> modelView
             PROJECTION_MATRIX -> projection

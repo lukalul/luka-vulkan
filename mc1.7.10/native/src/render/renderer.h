@@ -6,6 +6,7 @@
 #include "core/common.h"
 #include "core/vk.h"
 #include "render/blocks.h"
+#include "render/poses.h"
 #include "render/primitives.h"
 #include "render/state.h"
 #include "render/vertex_layout.h"
@@ -200,6 +201,12 @@ namespace at {
 
         void sendKept();
 
+        struct SheetPart {
+            u32 level, x, y, width, height;
+        };
+
+        void copyParts(const Sheet &from, const std::vector<SheetPart> &parts);
+
         static void writeSheet(Sheet &into, u32 level, i32 x, i32 y, u32 width, u32 height, const u8 *source);
 
         void copyFromTarget(Texture *texture, u32 level, i32 destinationX, i32 destinationY, i32 x, i32 y, u32 width,
@@ -322,6 +329,10 @@ namespace at {
         void directResolve();
         void directCopyBack();
 
+        void takePicture(u32 width, u32 height, bool elsewhere);
+
+        void endTaken();
+
         void forgetBindings();
 
         [[nodiscard]] u64 presentedFrames() {
@@ -434,6 +445,36 @@ namespace at {
         std::vector<DynamicState> dynamicStates;
         std::vector<u32> packetOrder;
         std::vector<PacketState> packetStates;
+
+        // the last captured draw's state, for a draw that changed nothing but the matrix (nearly every part of a player)
+        struct LastCapture {
+            bool valid = false;
+            const void *target = nullptr;
+            u32 layoutId = 0, topology = 0;
+            VkBuffer first = VK_NULL_HANDLE, second = VK_NULL_HANDLE;
+            u64 firstOffset = 0, secondOffset = 0;
+            bool flat = false;
+            u64 pipelineState = 0;
+            bool ordered = false, addsLight = false;
+        };
+
+        LastCapture lastCapture;
+
+        // Whether a draw keeps its place among the others, and whether it only adds light.
+        static void drawOrder(u64 pipelineState, bool &ordered, bool &addsLight);
+
+        Poses poses;
+
+        void poseBegin(u32 id);
+        void poseDraw(Mesh *mesh, u32 topology, u32 vertices, bool flat);
+        void poseEnd(i32 which, bool good);
+        void poseShow(u32 id, float x, float y, float z, float share);
+        void poseFree(u32 id);
+        void poseLeaveTable(Poses::Body &body);
+        bool poseEnterTable(Poses::Body &body);
+        void poseTableLost();
+        void poseForget(const Texture *texture);
+        u32 posePacketState(u32 index);
         u32 lastPacketState = 0;
         std::vector<u32> stateStarts;  // scratch of groupByState
         std::vector<u32> stateSorted;
@@ -628,6 +669,13 @@ namespace at {
         // Drawing the game's own full-window picture straight into the window (see updateDirect)
         Framebuffer *direct = nullptr;
         Framebuffer *directNext = nullptr;
+        // The picture an effect takes in the middle of each frame (takePicture): it is drawn as itself up to there and
+        // straight into the window from there on. takenAs: the effect's texture, which takenFrom's picture stands in for
+        // until the frame ends
+        Framebuffer *splitPicture = nullptr;
+        Texture *takenAs = nullptr;
+        Framebuffer *takenFrom = nullptr;
+        bool takenThisFrame = false;
         DrawTarget *requested = nullptr;
         u32 directHold = 0;
         u32 frameBlits = 0;

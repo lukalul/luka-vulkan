@@ -17,6 +17,15 @@ namespace at {
     // 30000, 0 = wait forever). Once one wait has failed, later ones give up after a second.
     void waitFence(const Device &device, VkFence fence, const char *what);
 
+    // A step of the render thread that may stand still in the driver. One that takes over 50 ms is a freeze the player sees:
+    // it goes into the log with its name, at most 60 a run.
+    struct SlowStep {
+        const char *what;
+        u64 started;
+        explicit SlowStep(const char *what);
+        ~SlowStep();
+    };
+
     // The same limit for other waits (swapchain acquire); returns the limit in nanoseconds, 0 = none.
     u64 gpuWaitLimitNanos();
 

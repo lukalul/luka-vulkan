@@ -39,6 +39,7 @@ import org.joml.Vector3f;
 import org.joml.Vector3i;
 import org.lwjgl.opengl.GL11;
 import yt.ren.astatine.Native;
+import yt.ren.astatine.render.PoseGate;
 import yt.ren.astatine.backend.AstatineBuffer;
 import yt.ren.astatine.backend.AstatineSampler;
 import yt.ren.astatine.backend.BackendNatives;
@@ -91,6 +92,10 @@ public final class WorldDraws {
 	}
 
 	public static void draw(int layout, int mode, long source, int count) {
+		if (PoseGate.recording) {
+			PoseGate.refused = true;
+			return;
+		}
 		if (!active()) {
 			Native.draw(layout, mode, source, count);
 		} else if (bind(IrisPipelines.IMMEDIATE, formats(layout), mode)) {
@@ -99,6 +104,15 @@ public final class WorldDraws {
 	}
 
 	public static void drawMesh(long mesh, int mode) {
+		if (PoseGate.recording) {
+			if (mode != GL11.GL_QUADS) {
+				PoseGate.refused = true;
+				return;
+			}
+			PoseGate.parts = PoseGate.parts * 31L + mesh;
+			Native.drawMesh(mesh, mode);
+			return;
+		}
 		if (!active()) {
 			Native.drawMesh(mesh, mode);
 		} else if (bind(IrisPipelines.IMMEDIATE, formats(Native.meshLayout(mesh)), mode)) {

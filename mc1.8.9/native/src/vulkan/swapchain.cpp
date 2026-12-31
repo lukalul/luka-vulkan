@@ -252,7 +252,11 @@ namespace at {
         info.swapchainCount = 1;
         info.pSwapchains = &handle;
         info.pImageIndices = &index;
-        VkResult result = vkQueuePresentKHR(device.queue, &info);
+        VkResult result;
+        {
+            SlowStep slow("showing the frame in the window");
+            result = vkQueuePresentKHR(device.queue, &info);
+        }
         if (flags::get(flags::SCREEN_US)) shownAt = prof::now();
         if (result == VK_SUCCESS) return true;
         if (result == VK_SUBOPTIMAL_KHR || result == VK_ERROR_OUT_OF_DATE_KHR) return false;

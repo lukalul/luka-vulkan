@@ -9,6 +9,8 @@
 namespace at {
     class Instance;
 
+    inline constexpr u32 QUALCOMM = 0x5143; // vendor id
+
     class Device {
     public:
         Device(const Instance &instance, VkSurfaceKHR surface);
@@ -20,6 +22,14 @@ namespace at {
         Device &operator=(const Device &) = delete;
 
         u32 memoryType(u32 typeBits, VkMemoryPropertyFlags required, VkMemoryPropertyFlags preferred = 0) const;
+
+        /**
+         * What memory written every frame should be, besides visible and coherent. On Qualcomm: cached. The game runs
+         * translated from x64 there, and small writes to uncached memory are very slow then.
+         * ASTATINE_CACHED_STREAMS: 0 = never, 1 = on Qualcomm (default), 2 = always, system memory too (for tests).
+         */
+        [[nodiscard]] VkMemoryPropertyFlags streamMemory() const;
+        [[nodiscard]] int cachedStreams() const;
 
         VkMemoryPropertyFlags memoryFlags(u32 type) const { return memory.memoryTypes[type].propertyFlags; }
 

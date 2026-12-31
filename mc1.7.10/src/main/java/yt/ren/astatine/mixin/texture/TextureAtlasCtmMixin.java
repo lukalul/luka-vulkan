@@ -19,6 +19,8 @@ import yt.ren.astatine.terrain.ConnectedTextures;
  */
 @Mixin(TextureAtlas.class)
 public abstract class TextureAtlasCtmMixin {
+	@org.spongepowered.asm.mixin.Unique
+	private boolean astatine$still;
 	@Shadow @Final private Map sourcedSprites;
 	@Shadow @Final private int type;
 
@@ -33,6 +35,7 @@ public abstract class TextureAtlasCtmMixin {
 
 	@Inject(method = "loadAndStitch", at = @At("RETURN"), require = 0)
 	private void astatine$ctmBake(ResourceManager manager, CallbackInfo callback) {
+		this.astatine$still = yt.ren.astatine.render.SheetAnimations.still((TextureAtlas) (Object) this);
 		if (this.type == 0) {
 			ConnectedTextures.bake((TextureAtlas) (Object) this, this.sourcedSprites);
 			yt.ren.astatine.terrain.SkullBake.bake((TextureAtlas) (Object) this);
@@ -55,5 +58,11 @@ public abstract class TextureAtlasCtmMixin {
 				callback.setReturnValue(tile);
 			}
 		}
+	}
+
+	/** Animated pictures of a sheet that is slow to change stand still. */
+	@Inject(method = "bindAndTick", at = @At("HEAD"), cancellable = true, require = 0)
+	private void astatine$stillSheet(CallbackInfo callback) {
+		if (this.astatine$still) callback.cancel();
 	}
 }

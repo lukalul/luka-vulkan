@@ -27,6 +27,8 @@ namespace at {
         const VertexLayout *layout;
         u32 firstVertex;
         u32 count;
+        u32 recorded = 0;      // recorded bodies that draw it (render/poses.h)
+        bool released = false; // let go by the game while a recording still draws it
     };
 
     class GeometryArena {

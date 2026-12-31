@@ -57,6 +57,7 @@ public abstract class WorldRendererMixin {
 	private void astatine$forget(ClientWorld world, CallbackInfo callback) {
 		if (this.world != null && world != this.world) {
 			TerrainRenderer.clear();
+			yt.ren.astatine.render.geometry.Poses.clear();
 		}
 	}
 

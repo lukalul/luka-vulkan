@@ -33,6 +33,16 @@ namespace at {
         return limit;
     }
 
+    SlowStep::SlowStep(const char *what) : what(what), started(prof::now()) {}
+
+    SlowStep::~SlowStep() {
+        constexpr u64 SLOW = 50000000ull;
+        u64 took = prof::now() - started;
+        if (took < SLOW) return;
+        static std::atomic<int> printed{0};
+        if (printed.fetch_add(1) < 60) log::warn("Slow frame: %s took %llu ms", what, static_cast<unsigned long long>(took / 1000000ull));
+    }
+
     void waitFence(const Device &device, VkFence fence, const char *what) {
         // The fast path: one ordinary wait, as before. Only a wait that takes over a second goes on below.
         constexpr u64 SLICE = 1000000000ull;
@@ -214,8 +224,8 @@ namespace at {
         : frameSize(frameSize) {
         buffer = std::make_unique<GpuBuffer>(device, allocator, frameSize * frames + slack, usage,
                                              VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
-                                             (onCard ? VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT : 0),
-                                             VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, false, onCard);
+                                             (onCard && device.cachedStreams() < 2 ? VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT : 0),
+                                             device.streamMemory(), false, onCard);
         base = buffer->mapped();
     }
 } // namespace at

@@ -12,7 +12,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <cstddef>
 #include <fstream>
+#include <memory>
 
 #ifdef _WIN32
 #include <io.h>
@@ -86,7 +88,7 @@ namespace at {
     }
 
     // Rig switch: ASTATINE_TEST_PIPELINE_FAULT=<n> makes the n-th pipeline of the run die in the "driver"; =<n>! also when
-    // it is made again.
+    // it is made again; =<n>~: making it again never comes back.
     static bool testFault(bool again) {
         static const char *wanted = std::getenv("ASTATINE_TEST_PIPELINE_FAULT");
         if (!wanted || !*wanted) return false;
@@ -95,6 +97,11 @@ namespace at {
         if (again) return chosen && std::strchr(wanted, '!');
         chosen = calls.fetch_add(1) + 1 == std::atoi(wanted);
         return chosen;
+    }
+
+    static bool testHang() {
+        static const char *wanted = std::getenv("ASTATINE_TEST_PIPELINE_FAULT");
+        return wanted && std::strchr(wanted, '~');
     }
 
     // No C++ objects in here: MSVC does not allow them next to __try.
@@ -117,23 +124,159 @@ namespace at {
 #endif
     }
 
+    namespace {
+        /** A create info with everything it points to, so that it outlives the caller. */
+        class Copied {
+        public:
+            VkGraphicsPipelineCreateInfo graphics{};
+            VkComputePipelineCreateInfo compute{};
+
+            explicit Copied(const VkGraphicsPipelineCreateInfo &from) : graphics(from) {
+                graphics.pNext = nullptr;
+                auto *stages = array(from.pStages, from.stageCount);
+                for (u32 i = 0; i < from.stageCount; i++) stage(stages[i]);
+                graphics.pStages = stages;
+                if (auto *state = one(graphics.pVertexInputState)) {
+                    state->pVertexBindingDescriptions = array(state->pVertexBindingDescriptions, state->vertexBindingDescriptionCount);
+                    state->pVertexAttributeDescriptions = array(state->pVertexAttributeDescriptions, state->vertexAttributeDescriptionCount);
+                    const auto *next = static_cast<const VkBaseInStructure *>(state->pNext);
+                    state->pNext = nullptr;
+                    if (next && next->sType == VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_DIVISOR_STATE_CREATE_INFO_EXT) {
+                        auto *divisors = array(reinterpret_cast<const VkPipelineVertexInputDivisorStateCreateInfoEXT *>(next), 1);
+                        divisors->pNext = nullptr;
+                        divisors->pVertexBindingDivisors = array(divisors->pVertexBindingDivisors, divisors->vertexBindingDivisorCount);
+                        state->pNext = divisors;
+                    }
+                }
+                if (auto *state = one(graphics.pInputAssemblyState)) state->pNext = nullptr;
+                if (auto *state = one(graphics.pTessellationState)) {
+                    const auto *next = static_cast<const VkBaseInStructure *>(state->pNext);
+                    state->pNext = nullptr;
+                    if (next && next->sType == VK_STRUCTURE_TYPE_PIPELINE_TESSELLATION_DOMAIN_ORIGIN_STATE_CREATE_INFO) {
+                        auto *origin = array(reinterpret_cast<const VkPipelineTessellationDomainOriginStateCreateInfo *>(next), 1);
+                        origin->pNext = nullptr;
+                        state->pNext = origin;
+                    }
+                }
+                if (auto *state = one(graphics.pViewportState)) {
+                    state->pNext = nullptr;
+                    state->pViewports = array(state->pViewports, state->viewportCount);
+                    state->pScissors = array(state->pScissors, state->scissorCount);
+                }
+                if (auto *state = one(graphics.pRasterizationState)) state->pNext = nullptr;
+                if (auto *state = one(graphics.pMultisampleState)) {
+                    state->pNext = nullptr;
+                    state->pSampleMask = array(state->pSampleMask, (static_cast<u32>(state->rasterizationSamples) + 31) / 32);
+                }
+                if (auto *state = one(graphics.pDepthStencilState)) state->pNext = nullptr;
+                if (auto *state = one(graphics.pColorBlendState)) {
+                    state->pNext = nullptr;
+                    state->pAttachments = array(state->pAttachments, state->attachmentCount);
+                }
+                if (auto *state = one(graphics.pDynamicState)) {
+                    state->pNext = nullptr;
+                    state->pDynamicStates = array(state->pDynamicStates, state->dynamicStateCount);
+                }
+            }
+
+            explicit Copied(const VkComputePipelineCreateInfo &from) : compute(from) {
+                compute.pNext = nullptr;
+                stage(compute.stage);
+            }
+
+            Copied(const Copied &) = delete;
+
+            Copied &operator=(const Copied &) = delete;
+
+            [[nodiscard]] const VkGraphicsPipelineCreateInfo *get(const VkGraphicsPipelineCreateInfo &) const { return &graphics; }
+
+            [[nodiscard]] const VkComputePipelineCreateInfo *get(const VkComputePipelineCreateInfo &) const { return &compute; }
+
+        private:
+            std::vector<std::unique_ptr<std::max_align_t[]>> kept;
+
+            template<typename T>
+            T *array(const T *from, std::size_t count) {
+                if (!from || !count) return nullptr;
+                const std::size_t bytes = sizeof(T) * count;
+                auto &space = kept.emplace_back(std::make_unique<std::max_align_t[]>(bytes / sizeof(std::max_align_t) + 1));
+                std::memcpy(space.get(), from, bytes);
+                return reinterpret_cast<T *>(space.get());
+            }
+
+            template<typename T>
+            T *one(const T *&at) {
+                T *copy = array(at, 1);
+                at = copy;
+                return copy;
+            }
+
+            void stage(VkPipelineShaderStageCreateInfo &at) {
+                at.pNext = nullptr;
+                at.pName = array(at.pName, std::strlen(at.pName) + 1);
+                if (auto *constants = one(at.pSpecializationInfo)) {
+                    constants->pMapEntries = array(constants->pMapEntries, constants->mapEntryCount);
+                    constants->pData = array(static_cast<const char *>(constants->pData), constants->dataSize);
+                }
+            }
+        };
+
+        struct Attempt {
+            template<typename Info>
+            explicit Attempt(const Info &info) : info(info) {}
+
+            Copied info;
+            std::mutex lock;
+            std::condition_variable answered;
+            bool done = false;
+            bool died = false;
+            VkResult result = VK_ERROR_UNKNOWN;
+            VkPipeline pipeline = VK_NULL_HANDLE;
+        };
+    } // namespace
+
     template<typename Info, typename Call>
     VkResult PipelineCache::guarded(Info &info, VkPipeline *pipeline, Call call) {
-        bool died = false;
         *pipeline = VK_NULL_HANDLE;
-        const bool careful = broken.load(std::memory_order_acquire);
-        if (careful) info.flags |= VK_PIPELINE_CREATE_DISABLE_OPTIMIZATION_BIT;
-        VkResult result = callDriver(device.handle, careful ? VK_NULL_HANDLE : cache, &info, pipeline, call, testFault(false), &died);
-        if (!died) return result;
-        *pipeline = VK_NULL_HANDLE;
-        if (careful) return VK_ERROR_UNKNOWN;
-        faulted();
-        died = false;
+        if (!broken.load(std::memory_order_acquire)) {
+            bool died = false;
+            VkResult result = callDriver(device.handle, cache, &info, pipeline, call, testFault(false), &died);
+            if (!died) return result;
+            *pipeline = VK_NULL_HANDLE;
+            faulted();
+        }
         info.flags |= VK_PIPELINE_CREATE_DISABLE_OPTIMIZATION_BIT;
-        result = callDriver(device.handle, VK_NULL_HANDLE, &info, pipeline, call, testFault(true), &died);
-        if (died) *pipeline = VK_NULL_HANDLE;
-        crash::note(died ? "pipeline died twice" : "pipeline made again", static_cast<long long>(result));
-        return result;
+        return again(info, pipeline, call);
+    }
+
+    template<typename Info, typename Call>
+    VkResult PipelineCache::again(const Info &info, VkPipeline *pipeline, Call call) {
+        if (isStuck()) return VK_ERROR_UNKNOWN;
+        auto attempt = std::make_shared<Attempt>(info);
+        const bool fault = testFault(true), hang = testHang();
+        std::thread([attempt, call, fault, hang, handle = device.handle, kind = Info{}] {
+            crash::threadStart("luka-pipeline-retry");
+            if (hang) std::this_thread::sleep_for(std::chrono::hours(24));
+            VkPipeline made = VK_NULL_HANDLE;
+            bool died = false;
+            VkResult result = callDriver(handle, VK_NULL_HANDLE, attempt->info.get(kind), &made, call, fault, &died);
+            std::lock_guard guard(attempt->lock);
+            attempt->pipeline = died ? VK_NULL_HANDLE : made;
+            attempt->result = result;
+            attempt->died = died;
+            attempt->done = true;
+            attempt->answered.notify_all();
+        }).detach();
+        std::unique_lock guard(attempt->lock);
+        if (!attempt->answered.wait_for(guard, std::chrono::milliseconds(RETRY_MS), [&] { return attempt->done; })) {
+            crash::note("pipeline retry stuck");
+            if (!stuck.exchange(true, std::memory_order_acq_rel))
+                log::warn("The graphics driver does not answer after its crash; shaders that are not ready yet stay out until the game is restarted");
+            return VK_ERROR_UNKNOWN;
+        }
+        crash::note(attempt->died ? "pipeline died twice" : "pipeline made again", static_cast<long long>(attempt->result));
+        *pipeline = attempt->pipeline;
+        return attempt->result;
     }
 
     // The cache is not touched again, and its file is started over at the next start.

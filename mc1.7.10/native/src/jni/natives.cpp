@@ -102,6 +102,30 @@ AT_EXPORT(void, beginCapture)(JNIEnv *env, jclass) {
     jvm::handled(env, [&] { Renderer::get().command(op::BEGIN_CAPTURE, op::Flag{0, 0}); });
 }
 
+// luka: recorded bodies (render/poses.h)
+AT_EXPORT(jboolean, posesPossible)(JNIEnv *env, jclass) {
+    return jvm::handled(env, [&]() -> jboolean {
+        return Renderer::ready() && Renderer::get().context().textures->bindless() ? JNI_TRUE : JNI_FALSE;
+    });
+}
+
+AT_EXPORT(void, poseBegin)(JNIEnv *env, jclass, jint id) {
+    jvm::handled(env, [&] { Renderer::get().command(op::POSE_BEGIN, op::Flag{static_cast<u32>(id), 0}); });
+}
+
+AT_EXPORT(void, poseEnd)(JNIEnv *env, jclass, jint which, jboolean good) {
+    jvm::handled(env, [&] { Renderer::get().command(op::POSE_END, op::PoseEnd{which, good ? 1u : 0u}); });
+}
+
+AT_EXPORT(void, poseShow)(JNIEnv *env, jclass, jint id, jfloat x, jfloat y, jfloat z, jfloat share) {
+    jvm::handled(env, [&] { Renderer::get().command(op::POSE_SHOW, op::PoseShow{static_cast<u32>(id), x, y, z, share, 0}); });
+}
+
+AT_EXPORT(void, poseFree)(JNIEnv *env, jclass, jint id) {
+    jvm::handled(env, [&] { Renderer::get().command(op::POSE_FREE, op::Flag{static_cast<u32>(id), 0}); });
+}
+
+
 AT_EXPORT(void, endCapture)(JNIEnv *env, jclass) {
     jvm::handled(env, [&] { Renderer::get().command(op::END_CAPTURE, op::Flag{0, 0}); });
 }
@@ -420,6 +444,13 @@ AT_EXPORT(void, copyFromTarget)(JNIEnv *env, jclass, jint level, jint destinatio
                                     static_cast<u32>(level), destinationX, destinationY, x, y,
                                     static_cast<u32>(width), static_cast<u32>(height), 0
                                 });
+    });
+}
+
+AT_EXPORT(void, takePicture)(JNIEnv *env, jclass, jint width, jint height, jboolean elsewhere) {
+    jvm::handled(env, [&] {
+        Renderer::get().command(op::COPY_FROM_TARGET, op::CopyFromTarget{0, 0, 0, 0, 0, static_cast<u32>(width),
+                                                                         static_cast<u32>(height), elsewhere ? 2u : 1u});
     });
 }
 

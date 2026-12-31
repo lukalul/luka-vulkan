@@ -55,11 +55,56 @@ float generate(int coordinate, vec4 object, vec4 eye, float current, int flags, 
     return ((modes >> (coordinate * 2)) & 3) == TEXGEN_EYE_LINEAR ? dot(plane, eye) : dot(plane, object);
 }
 
+// luka: a part of a body recorded once per tick (render/poses.h): moved from where it was at the tick's start to where it is
+// at its end. turn = quaternion, both ends on the same side.
+vec3 turned(vec4 turn, vec3 v) {
+    return v + 2.0 * cross(turn.xyz, cross(turn.xyz, v) + turn.w * v);
+}
+
 void main() {
-    Draw draw = draws[gl_InstanceIndex];
-    environmentIndex = draw.textures.w;
     vec4 object = vec4(inPosition, 1.0);
-    vec4 eye = draw.modelView * object;
+#ifdef HAS_NORMAL
+    vec3 normal = inNormal;
+#endif
+    int number = gl_InstanceIndex;
+    bool body = (number & (1 << 30)) != 0;
+    int at = number, frame = 0;
+    if (body) {
+        frame = number & 0x7FFFFF;
+        at = draws[frame].ids.x + ((number >> 23) & 127);
+    }
+    Draw draw = draws[at];
+    vec4 eye;
+#ifndef HAS_NORMAL
+    vec3 normal = draw.normal.xyz;
+#endif
+    mat3 normalMatrix = mat3(draw.normalMatrix[0].xyz, draw.normalMatrix[1].xyz, draw.normalMatrix[2].xyz);
+    float normalFactor = draw.normalMatrix[0].w;
+    if (body) {
+        float share = draws[frame].color.x;
+        vec3 place;
+        normalFactor = mix(draw.normalMatrix[2].x, draw.normalMatrix[2].y, share);
+        if (draw.normalMatrix[2].w == 0.0) {
+            vec4 turn = normalize(mix(draw.modelView[0], draw.modelView[1], share));
+            vec3 size = mix(draw.normalMatrix[0].xyz, draw.normalMatrix[1].xyz, share);
+            place = turned(turn, inPosition * size) + mix(draw.modelView[2].xyz, draw.modelView[3].xyz, share);
+            normal = turned(turn, normal / size);
+        } else {
+            vec4 x = mix(draw.modelView[0], draw.modelView[3], share);
+            vec4 y = mix(draw.modelView[1], draw.normalMatrix[0], share);
+            vec4 z = mix(draw.modelView[2], draw.normalMatrix[1], share);
+            place = vec3(dot(x, object), dot(y, object), dot(z, object));
+            vec3 a = cross(y.xyz, z.xyz), b = cross(z.xyz, x.xyz), c = cross(x.xyz, y.xyz);
+            normal = vec3(dot(a, normal), dot(b, normal), dot(c, normal)) / dot(x.xyz, a);
+        }
+        normalMatrix = mat3(draws[frame].normalMatrix[0].xyz, draws[frame].normalMatrix[1].xyz, draws[frame].normalMatrix[2].xyz);
+        eye = draws[frame].modelView * vec4(place, 1.0);
+        int which = draw.textures.w;
+        draw.textures.w = which < 4 ? draws[frame].textures[which] : draws[frame].pbr[which - 4];
+    } else {
+        eye = draw.modelView * object;
+    }
+    environmentIndex = draw.textures.w;
     gl_Position = environment.projection * eye;
     gl_PointSize = 1.0;
     vEye = eye.xyz;
@@ -72,13 +117,7 @@ void main() {
     vec4 color = draw.color;
 #endif
     if ((flags & LIGHTING) != 0) {
-#ifdef HAS_NORMAL
-        vec3 normal = inNormal;
-#else
-        vec3 normal = draw.normal.xyz;
-#endif
-        mat3 normalMatrix = mat3(draw.normalMatrix[0].xyz, draw.normalMatrix[1].xyz, draw.normalMatrix[2].xyz);
-        normal = normalMatrix * normal * draw.normalMatrix[0].w;
+        normal = normalMatrix * normal * normalFactor;
         if ((flags & NORMALIZE) != 0) {
             normal = normalize(normal);
         }
