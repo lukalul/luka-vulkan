@@ -5,6 +5,11 @@
 #include "core/error.h"
 #include "vulkan/device.h"
 
+#ifdef _WIN32
+#include <windows.h>
+#include <vulkan/vulkan_win32.h>
+#endif
+
 namespace at {
     MemoryAllocator::~MemoryAllocator() {
         for (auto &block: blocks) vkFreeMemory(device.handle, block->memory, nullptr);
@@ -179,10 +184,107 @@ namespace at {
         }
     }
 
+    // luka: one level, colour aspect, memory that OpenGL can import (VK_KHR_external_memory_win32)
+    GpuImage::GpuImage(const Device &device, MemoryAllocator &allocator, u32 width, u32 height, VkFormat format,
+                       VkImageUsageFlags usage, bool exportable)
+        : width(width), height(height), levels(1), format(format), aspect(VK_IMAGE_ASPECT_COLOR_BIT),
+          device(device), allocator(allocator) {
+        VkImageCreateInfo info{.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+        info.imageType = VK_IMAGE_TYPE_2D;
+        info.format = format;
+        info.extent = {.width = width, .height = height, .depth = 1};
+        info.mipLevels = 1;
+        info.arrayLayers = 1;
+        info.samples = VK_SAMPLE_COUNT_1_BIT;
+        info.tiling = VK_IMAGE_TILING_OPTIMAL;
+        info.usage = usage;
+        info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        check(vkCreateImage(device.handle, &info, nullptr, &handle), "vkCreateImage");
+        VkMemoryRequirements requirements;
+        vkGetImageMemoryRequirements(device.handle, handle, &requirements);
+        try {
+#ifdef _WIN32
+            if (exportable) {
+                u32 type = device.memoryType(requirements.memoryTypeBits, 0, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+                VkExportMemoryAllocateInfo exportInfo{.sType = VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO};
+                exportInfo.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT;
+                VkMemoryDedicatedAllocateInfo dedicated{.sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO};
+                dedicated.image = handle;
+                dedicated.pNext = &exportInfo;
+                VkMemoryAllocateInfo allocateInfo{.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+                allocateInfo.pNext = &dedicated;
+                allocateInfo.allocationSize = requirements.size;
+                allocateInfo.memoryTypeIndex = type;
+                VkDeviceMemory memory = VK_NULL_HANDLE;
+                check(vkAllocateMemory(device.handle, &allocateInfo, nullptr, &memory), "vkAllocateMemory");
+                allocation = Allocation{.block = nullptr, .memory = memory, .offset = 0, .size = requirements.size, .mapped = nullptr};
+                exportSize = requirements.size;
+                auto getHandle = reinterpret_cast<PFN_vkGetMemoryWin32HandleKHR>(
+                    vkGetDeviceProcAddr(device.handle, "vkGetMemoryWin32HandleKHR"));
+                if (!getHandle) fail("vkGetMemoryWin32HandleKHR is missing");
+                VkMemoryGetWin32HandleInfoKHR handleInfo{.sType = VK_STRUCTURE_TYPE_MEMORY_GET_WIN32_HANDLE_INFO_KHR};
+                handleInfo.memory = memory;
+                handleInfo.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT;
+                HANDLE shared = nullptr;
+                check(getHandle(device.handle, &handleInfo, &shared), "vkGetMemoryWin32HandleKHR");
+                exportHandle = shared;
+            } else
+#endif
+            {
+                allocation = allocator.allocate(requirements, 0, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, false, true);
+            }
+        } catch (...) {
+            vkDestroyImage(device.handle, handle, nullptr);
+            if (allocation.memory) allocator.release(allocation);
+            throw;
+        }
+        try {
+            check(vkBindImageMemory(device.handle, handle, allocation.memory, allocation.offset), "vkBindImageMemory");
+            view = createView(1);
+        } catch (...) {
+            vkDestroyImage(device.handle, handle, nullptr);
+            allocator.release(allocation);
+            throw;
+        }
+    }
+
     GpuImage::~GpuImage() {
         vkDestroyImageView(device.handle, view, nullptr);
         vkDestroyImage(device.handle, handle, nullptr);
         allocator.release(allocation);
+    }
+
+    VkSemaphore createExportableSemaphore(const Device &device, void **win32Handle) {
+        if (win32Handle) *win32Handle = nullptr;
+#ifdef _WIN32
+        VkExportSemaphoreCreateInfo exportInfo{.sType = VK_STRUCTURE_TYPE_EXPORT_SEMAPHORE_CREATE_INFO};
+        exportInfo.handleTypes = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_WIN32_BIT;
+        VkSemaphoreCreateInfo info{.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+        info.pNext = &exportInfo;
+        VkSemaphore semaphore = VK_NULL_HANDLE;
+        check(vkCreateSemaphore(device.handle, &info, nullptr, &semaphore), "vkCreateSemaphore");
+        auto getHandle = reinterpret_cast<PFN_vkGetSemaphoreWin32HandleKHR>(
+            vkGetDeviceProcAddr(device.handle, "vkGetSemaphoreWin32HandleKHR"));
+        if (!getHandle) {
+            vkDestroySemaphore(device.handle, semaphore, nullptr);
+            fail("vkGetSemaphoreWin32HandleKHR is missing");
+        }
+        VkSemaphoreGetWin32HandleInfoKHR handleInfo{.sType = VK_STRUCTURE_TYPE_SEMAPHORE_GET_WIN32_HANDLE_INFO_KHR};
+        handleInfo.semaphore = semaphore;
+        handleInfo.handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_WIN32_BIT;
+        HANDLE shared = nullptr;
+        VkResult result = getHandle(device.handle, &handleInfo, &shared);
+        if (result != VK_SUCCESS) {
+            vkDestroySemaphore(device.handle, semaphore, nullptr);
+            check(result, "vkGetSemaphoreWin32HandleKHR");
+        }
+        if (win32Handle) *win32Handle = shared;
+        return semaphore;
+#else
+        (void) device;
+        return VK_NULL_HANDLE;
+#endif
     }
 
     VkImageView GpuImage::createView(u32 levelCount) const {

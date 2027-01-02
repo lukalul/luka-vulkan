@@ -92,6 +92,9 @@ namespace at::op {
         POSE_END = 139,
         POSE_SHOW = 140,
         POSE_FREE = 141,
+        OVERLAY_WAIT = 142, // luka: the next submit waits for an OpenGL overlay semaphore
+        OVERLAY_ATTACH = 143, // luka: attach a shared overlay image to its texture
+        OVERLAY_DETACH = 144, // luka: detach a shared overlay image and free its semaphore
         FINISH_SHEET = 137, // luka: sends a picture still being put together (Renderer::finishSheet)
     };
 
@@ -231,5 +234,24 @@ namespace at::op {
     struct TerrainUpload {
         u64 budget;
         u64 nanos;
+    };
+
+    // luka: OpenGL overlay shared images (overlay/overlay_host.cpp)
+    struct OverlayWait {
+        u64 semaphore;
+        u32 index;
+        u32 pad;
+    };
+
+    struct OverlayAttach {
+        u64 texture;
+        u64 image;
+        u32 index;
+        u32 pad;
+    };
+
+    struct OverlayDetach {
+        u64 texture;
+        u64 semaphore;
     };
 } // namespace at::op

@@ -22,6 +22,8 @@ Source code: https://github.com/lukalul/luka-vulkan
   mods' own GLSL programs (compiled at run time with glslang).
 - Built-in Vulkan ports of three of luka's GLSL programs (`native/shaders/program.frag`): an entity outline and the
   accumulate/resolve passes of a frame-blending renderer.
+- Support for overlays made for the original game and OpenGL (`native/src/compat`, `native/src/overlay`,
+  `compat/host`): off unless `ASTATINE_COMPAT=1` is set; luka's launcher sets it for 1.8.9 on Windows.
 - Terrain: a lightweight terrain shader for bindless GPUs (`native/shaders/terrain_fast.*`), connected textures
   (`terrain/Ctm.kt`, tiles swapped in the native mesher), chests, ender chests and signs baked into the chunk mesh
   (`terrain/BakedBlockEntities.kt`), chunk build pacing from the `luka.chunkPace` system property, and render types

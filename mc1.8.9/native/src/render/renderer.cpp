@@ -1865,6 +1865,15 @@ namespace at {
             frame->transferRecording = false;
             sync.wait(frame->transferDone, VK_PIPELINE_STAGE_VERTEX_INPUT_BIT);
         }
+        // luka: overlay semaphores signalled by OpenGL, waited once each at the fragment stage
+        size_t consumed = 0;
+        for (VkSemaphore semaphore : pendingOverlayWaits) {
+            if (sync.waitCount >= 4) break;
+            sync.wait(semaphore, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+            consumed++;
+        }
+        if (consumed) pendingOverlayWaits.erase(pendingOverlayWaits.begin(),
+                                                pendingOverlayWaits.begin() + static_cast<std::ptrdiff_t>(consumed));
         if (frame->zones && frame->zoneCount < FrameResources::ZONE_CAPACITY) {
             vkCmdWriteTimestamp(main, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, frame->zones, frame->zoneCount);
             frame->zoneKinds[frame->zoneCount++] = static_cast<u8>(zoneKind);
@@ -1900,6 +1909,41 @@ namespace at {
         }
         if (prof::enabled) frame->submitNanos = prof::now();
         recording = false;
+    }
+
+    // luka: the game thread calls this after waitIdle, before OpenGL writes the shared overlay images for the first time
+    void Renderer::transitionOverlayImages(GpuImage *const *images, u32 count) {
+        if (!count) return;
+        Context &context = *contextValue;
+        VkCommandPool pool = VK_NULL_HANDLE;
+        VkCommandPoolCreateInfo poolInfo{.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+        poolInfo.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
+        poolInfo.queueFamilyIndex = context.device->queueFamily;
+        check(vkCreateCommandPool(context.device->handle, &poolInfo, nullptr, &pool), "vkCreateCommandPool");
+        VkCommandBuffer buffer = VK_NULL_HANDLE;
+        VkCommandBufferAllocateInfo allocInfo{.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+        allocInfo.commandPool = pool;
+        allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        allocInfo.commandBufferCount = 1;
+        check(vkAllocateCommandBuffers(context.device->handle, &allocInfo, &buffer), "vkAllocateCommandBuffers");
+        VkCommandBufferBeginInfo begin{.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        check(vkBeginCommandBuffer(buffer, &begin), "vkBeginCommandBuffer");
+        for (u32 i = 0; i < count; i++) {
+            imageBarrier(buffer, images[i]->handle, VK_IMAGE_ASPECT_COLOR_BIT, 1, VK_IMAGE_LAYOUT_UNDEFINED,
+                         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        }
+        check(vkEndCommandBuffer(buffer), "vkEndCommandBuffer");
+        VkFence fence = VK_NULL_HANDLE;
+        VkFenceCreateInfo fenceInfo{.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+        check(vkCreateFence(context.device->handle, &fenceInfo, nullptr, &fence), "vkCreateFence");
+        VkSubmitInfo submitInfo{.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO};
+        submitInfo.commandBufferCount = 1;
+        submitInfo.pCommandBuffers = &buffer;
+        check(vkQueueSubmit(context.device->queue, 1, &submitInfo, fence), "vkQueueSubmit");
+        waitFence(*context.device, fence, "overlay image setup");
+        vkDestroyFence(context.device->handle, fence, nullptr);
+        vkDestroyCommandPool(context.device->handle, pool, nullptr);
     }
 
     void Renderer::finishSetup() {

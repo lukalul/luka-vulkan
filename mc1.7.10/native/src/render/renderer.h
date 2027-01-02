@@ -340,6 +340,13 @@ namespace at {
             return framesPresented;
         }
 
+        // luka: presents the game thread asked for and presents the render thread finished (overlay image reuse)
+        std::atomic<u64> presentsAsked{0};
+        std::atomic<u64> presentsFinished{0};
+
+        // luka: moves freshly attached overlay images from UNDEFINED to the layout the renderer samples in
+        void transitionOverlayImages(GpuImage *const *images, u32 count);
+
 
         i32 terrainLayer = -1;
         // luka: set by Terrain::draw around bindState while it draws the greedy-meshed solid layer (key::TERRAIN_GREEDY)
@@ -659,6 +666,7 @@ namespace at {
         bool setupTransfers = false;
         std::vector<class Texture *> pendingTextures;
         std::vector<GpuImage *> pendingDepth;
+        std::vector<VkSemaphore> pendingOverlayWaits; // render thread only
 
         bool passActive = false;
         u32 pendingClear = 0;

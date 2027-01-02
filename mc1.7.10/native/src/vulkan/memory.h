@@ -96,6 +96,10 @@ namespace at {
         GpuImage(const Device &device, MemoryAllocator &allocator, const ImageShape &shape, u32 levels, VkFormat format,
                  VkImageAspectFlags aspect, VkImageUsageFlags usage);
 
+        // luka: one level, colour aspect; exportable: memory that OpenGL can import (VK_KHR_external_memory_win32)
+        GpuImage(const Device &device, MemoryAllocator &allocator, u32 width, u32 height, VkFormat format,
+                 VkImageUsageFlags usage, bool exportable);
+
         ~GpuImage();
 
         GpuImage(const GpuImage &) = delete;
@@ -105,6 +109,11 @@ namespace at {
         [[nodiscard]] VkImageView createView(u32 levelCount) const;
 
         void destroyView(VkImageView target) const;
+
+        // luka: the shared NT handle of an exportable image's memory (0 when not exportable or not Windows)
+        [[nodiscard]] void *win32Handle() const { return exportHandle; }
+
+        [[nodiscard]] u64 memorySize() const { return exportSize; }
 
         VkImage handle = VK_NULL_HANDLE;
         VkImageView view = VK_NULL_HANDLE;
@@ -121,5 +130,10 @@ namespace at {
         const Device &device;
         MemoryAllocator &allocator;
         Allocation allocation;
+        void *exportHandle = nullptr;
+        u64 exportSize = 0;
     };
+
+    // luka: a binary semaphore OpenGL can import (VK_KHR_external_semaphore_win32); the handle is the caller's to close
+    VkSemaphore createExportableSemaphore(const Device &device, void **win32Handle);
 } // namespace at

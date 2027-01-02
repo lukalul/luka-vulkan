@@ -43,6 +43,20 @@ object Native {
     @JvmStatic
     external fun present()
 
+    /** luka: OpenGL overlay host; returns the ring index to draw or -1. */
+    @JvmStatic
+    external fun overlayFrame(window: Long, width: Int, height: Int): Int
+
+    @JvmStatic
+    external fun overlayTexture(index: Int): Long
+
+    /** luka: the texture to copy the game's picture into for the overlay program's menu background, or 0. */
+    @JvmStatic
+    external fun overlayBackdrop(width: Int, height: Int): Long
+
+    @JvmStatic
+    external fun overlayClose()
+
     @JvmStatic
     external fun setVsync(enabled: Boolean)
 

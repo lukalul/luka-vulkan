@@ -10,7 +10,7 @@
     "client.ParticleCullMixin",
     "client.FrustumAccessor",
     "client.ClientPlayerInteractionManagerMixin",
-    "client.MinecraftScreenshotMixin",
+    "client.MinecraftScreenshotMixin", "client.CompatHostMixin",
     "client.ScreenshotMixin",
     "client.TextRendererMixin",
     "entity.SkullCacheMixin",

@@ -11,12 +11,14 @@ import pl.tomgirl.pylon.window.GpuSurface
 import pl.tomgirl.pylon.window.MainThread
 import yt.ren.astatine.Native
 import yt.ren.astatine.NativeLoader
+import yt.ren.astatine.compat.OverlayHost
 import yt.ren.astatine.render.GL
 import java.nio.file.Files
 import java.nio.file.Path
 
 class VulkanSurface : GpuSurface {
     private var window = 0L
+    private var hwnd = 0L
     private var ready = false
 
     override fun createWindow(title: String, width: Int, height: Int, resizable: Boolean): Long {
@@ -29,6 +31,7 @@ class VulkanSurface : GpuSurface {
         val cache = FabricLoader.getInstance().gameDir.resolve("astatine").resolve("pipelines.bin")
         // luka: headless passes no surface functions; the native side then makes no surface and loads Vulkan itself
         val headless = Headless.enabled
+        hwnd = if (headless) 0L else SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, 0L)
         MainThread.run {
             Native.initialize(
                 window,
@@ -37,7 +40,7 @@ class VulkanSurface : GpuSurface {
                 if (headless) 0L else sdl.getFunctionAddress("SDL_Vulkan_DestroySurface"),
                 if (headless) 0L else sdl.getFunctionAddress("SDL_Vulkan_GetVkGetInstanceProcAddr"),
                 sdl.getFunctionAddress("SDL_GetWindowSizeInPixels"),
-                if (headless) 0L else SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, 0L),
+                hwnd,
                 java.lang.Boolean.getBoolean("astatine.validation"),
                 cache.toAbsolutePath().toString(),
             )
@@ -53,6 +56,8 @@ class VulkanSurface : GpuSurface {
 
     /** luka: luka.rendering as last seen (SubFrame sets it while it renders a replay). */
     private var rendering = false
+    private val pixelWidth = java.nio.ByteBuffer.allocateDirect(8).order(java.nio.ByteOrder.nativeOrder()).asIntBuffer()
+    private val pixelHeight = java.nio.ByteBuffer.allocateDirect(8).order(java.nio.ByteOrder.nativeOrder()).asIntBuffer()
 
     override fun swapBuffers() {
         // a replay render reads every frame right after it is drawn: no reusing an older copy of the window then
@@ -60,6 +65,9 @@ class VulkanSurface : GpuSurface {
         if (now != rendering) {
             rendering = now
             Native.setReplayRendering(now)
+        }
+        if (!now && hwnd != 0L && SDL_GetWindowSizeInPixels(window, pixelWidth, pixelHeight)) {
+            OverlayHost.frame(hwnd, pixelWidth.get(0), pixelHeight.get(0))
         }
         Native.present()
     }

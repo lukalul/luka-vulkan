@@ -41,9 +41,23 @@ public abstract class MinecraftMixin {
 		}
 	}
 
+	@Inject(method = "init", at = @At("HEAD"))
+	private void astatine$wrapGameThread(CallbackInfo callback) {
+		if (yt.ren.astatine.compat.host.CompatHost.isInstalled()) {
+			yt.ren.astatine.compat.host.CompatHost.wrapGameThread();
+		}
+	}
+
 	@Inject(method = "init", at = @At("TAIL"))
 	private void astatine$loadShaderpack(CallbackInfo callback) {
 		Shaderpacks.load();
+	}
+
+	@Inject(method = "tick", at = @At("HEAD"))
+	private void astatine$legacyDisplayTick(CallbackInfo callback) {
+		if (yt.ren.astatine.compat.host.CompatHost.isInstalled()) {
+			yt.ren.astatine.compat.host.LegacyDisplay.tickSync();
+		}
 	}
 
 	@Inject(method = "tick", at = @At("HEAD"))

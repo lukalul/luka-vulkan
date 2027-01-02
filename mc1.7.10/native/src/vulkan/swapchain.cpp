@@ -10,6 +10,10 @@
 #include "vulkan/device.h"
 #include "vulkan/frame.h"
 
+#ifdef _WIN32
+extern "C" void astatineLoadProxyFromRenderer();
+#endif
+
 namespace at {
     Swapchain::Swapchain(const Device &device, VkSurfaceKHR surface) : device(device), surface(surface) {
         format = chooseFormat();
@@ -79,6 +83,11 @@ namespace at {
         info.oldSwapchain = old;
         VkSwapchainKHR created;
         check(vkCreateSwapchainKHR(device.handle, &info, nullptr, &created), "vkCreateSwapchainKHR");
+#ifdef _WIN32
+        // The GL proxy is loaded after the first window swapchain exists: loading opengl32.dll before the
+        // driver has created one makes vkCreateSwapchainKHR fail with VK_ERROR_INITIALIZATION_FAILED.
+        astatineLoadProxyFromRenderer();
+#endif
         destroyViews();
         if (old) vkDestroySwapchainKHR(device.handle, old, nullptr);
         handle = created;

@@ -63,6 +63,9 @@ namespace {
             case op::FRAMEBUFFER_COPY: return "framebuffer copy";
             case op::RENDER_SCALE_BEGIN: return "render scale begin";
             case op::RENDER_SCALE_END: return "render scale end";
+            case op::OVERLAY_WAIT: return "overlay wait";
+            case op::OVERLAY_ATTACH: return "overlay attach";
+            case op::OVERLAY_DETACH: return "overlay detach";
             default: return "native command";
         }
     }
@@ -83,6 +86,9 @@ namespace {
             case op::FRAMEBUFFER_BLIT:
             case op::FRAMEBUFFER_COPY:
             case op::READBACK:
+            case op::OVERLAY_WAIT:
+            case op::OVERLAY_ATTACH:
+            case op::OVERLAY_DETACH:
                 break;
             default:
                 return false;
@@ -562,6 +568,7 @@ namespace at {
                     latencySlots[framesPresented % LATENCY_KEPT] = (frameIndex + FRAMES - 1) % FRAMES;
                     framesPresented++;
                 }
+                presentsFinished.fetch_add(1, std::memory_order_release);
                 prof::frame();
                 queueIdle.notify_all();
                 break;
@@ -635,6 +642,30 @@ namespace at {
             case op::TERRAIN_DRAW: {
                 u32 layer = load<op::Flag>(data).value & 3;
                 terrain->setDrawn(layer, terrain->draw(layer));
+                break;
+            }
+            case op::OVERLAY_WAIT: {
+                auto command = load<op::OverlayWait>(data);
+                pendingOverlayWaits.push_back(reinterpret_cast<VkSemaphore>(static_cast<std::uintptr_t>(command.semaphore)));
+                break;
+            }
+            case op::OVERLAY_ATTACH: {
+                auto command = load<op::OverlayAttach>(data);
+                auto *texture = reinterpret_cast<Texture *>(command.texture);
+                auto *image = reinterpret_cast<GpuImage *>(command.image);
+                if (texture && image) texture->attach(image, false);
+                break;
+            }
+            case op::OVERLAY_DETACH: {
+                auto command = load<op::OverlayDetach>(data);
+                auto *texture = reinterpret_cast<Texture *>(command.texture);
+                VkSemaphore semaphore = reinterpret_cast<VkSemaphore>(static_cast<std::uintptr_t>(command.semaphore));
+                if (semaphore) {
+                    std::erase(pendingOverlayWaits, semaphore);
+                    VkDevice device = contextValue->device->handle;
+                    defer([device, semaphore] { vkDestroySemaphore(device, semaphore, nullptr); });
+                }
+                if (texture) texture->detach();
                 break;
             }
             default:

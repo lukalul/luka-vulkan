@@ -1,6 +1,7 @@
 #include "jni/jvm.h"
 
 #include "core/error.h"
+#include "overlay/overlay_host.h"
 #include "render/commands.h"
 #include "render/custom_programs.h"
 #include "render/pipelines.h"
@@ -45,7 +46,10 @@ AT_EXPORT(void, setAnisotropy)(JNIEnv *, jclass, jint level) {
 }
 
 AT_EXPORT(void, shutdown)(JNIEnv *env, jclass) {
-    jvm::handled(env, [&] { Renderer::shutdown(); });
+    jvm::handled(env, [&] {
+        overlay::OverlayHost::get().close("shutdown");
+        Renderer::shutdown();
+    });
 }
 
 AT_EXPORT(jlong, streamAddress)(JNIEnv *
@@ -93,9 +97,37 @@ AT_EXPORT(void, flush)(JNIEnv *env, jclass) {
 AT_EXPORT(void, present)(JNIEnv *env, jclass) {
     jvm::handled(env, [&] {
         Renderer &renderer = Renderer::get();
+        renderer.presentsAsked.fetch_add(1, std::memory_order_release);
         renderer.command(op::PRESENT, op::Flag{0, 0});
         renderer.finishFrame();
     });
+}
+
+// luka: OpenGL overlay host (overlay/overlay_host.cpp)
+AT_EXPORT(jint, overlayFrame)(JNIEnv *env, jclass, jlong window, jint width, jint height) {
+    return jvm::handled(env, [&]() -> jint {
+        if (!Renderer::ready()) return -1;
+        return static_cast<jint>(overlay::OverlayHost::get().frame(
+            pointer<void>(window), static_cast<u32>(width < 0 ? 0 : width), static_cast<u32>(height < 0 ? 0 : height)));
+    });
+}
+
+AT_EXPORT(jlong, overlayTexture)(JNIEnv *env, jclass, jint index) {
+    return jvm::handled(env, [&]() -> jlong {
+        if (!Renderer::ready()) return 0;
+        return static_cast<jlong>(overlay::OverlayHost::get().texture(index));
+    });
+}
+
+AT_EXPORT(jlong, overlayBackdrop)(JNIEnv *env, jclass, jint width, jint height) {
+    return jvm::handled(env, [&]() -> jlong {
+        if (!Renderer::ready() || width <= 0 || height <= 0) return 0;
+        return static_cast<jlong>(overlay::OverlayHost::get().backdrop(static_cast<u32>(width), static_cast<u32>(height)));
+    });
+}
+
+AT_EXPORT(void, overlayClose)(JNIEnv *env, jclass) {
+    jvm::handled(env, [&] { overlay::OverlayHost::get().close("closed"); });
 }
 
 AT_EXPORT(void, beginCapture)(JNIEnv *env, jclass) {
