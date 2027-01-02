@@ -504,7 +504,10 @@ public final class GLCompat {
 			if (level == 0) proxyWidth = width;
 			return;
 		}
-		if (level != 0) return;
+		if (level != 0) { // the smaller sizes of a picture are there already, only their contents come in
+			if (level > 0 && pixels != null) glTexSubImage2D(target, level, 0, 0, width, height, format, type, pixels);
+			return;
+		}
 		int name = TextureNames.current();
 		Tex tex = TEXTURES.computeIfAbsent(name, key -> new Tex());
 		tex.width = width;
@@ -520,7 +523,7 @@ public final class GLCompat {
 		long handle = TextureNames.handle(name);
 		Native.textureAllocate(handle, width, height);
 		if (pixels == null) return;
-		upload(tex, handle, 0, 0, width, height, format, type, pixels);
+		upload(tex, handle, 0, 0, 0, width, height, format, type, pixels);
 	}
 
 	// luka (2026-12-04, overlays such as Loam drew their text as solid boxes): mods upload pictures in every format GL 1-3
@@ -537,7 +540,7 @@ public final class GLCompat {
 	}
 
 	public static void glTexSubImage2D(int target, int level, int x, int y, int width, int height, int format, int type, ByteBuffer pixels) {
-		if (level != 0 || pixels == null || width <= 0 || height <= 0) return;
+		if (level < 0 || level > 30 || pixels == null || width <= 0 || height <= 0) return;
 		int name = TextureNames.current();
 		if (!TextureNames.has(name)) return;
 		long handle = TextureNames.handle(name);
@@ -549,8 +552,9 @@ public final class GLCompat {
 			if (tex.width <= 0 || tex.height <= 0) return;
 			TEXTURES.put(name, tex);
 		}
-		if (tex.floating || x < 0 || y < 0 || x + width > tex.width || y + height > tex.height) return;
-		upload(tex, handle, x, y, width, height, format, type, pixels);
+		int levelWidth = Math.max(tex.width >> level, 1), levelHeight = Math.max(tex.height >> level, 1);
+		if (tex.floating || x < 0 || y < 0 || x + width > levelWidth || y + height > levelHeight) return;
+		upload(tex, handle, level, x, y, width, height, format, type, pixels);
 	}
 
 	public static void glTexSubImage2D(int target, int level, int x, int y, int width, int height, int format, int type, IntBuffer pixels) {
@@ -586,8 +590,12 @@ public final class GLCompat {
 		}
 	}
 
-	/** Reads width x height pixels from the unpack layout, converts them and sends them to the renderer. */
-	private static void upload(Tex tex, long handle, int x, int y, int width, int height, int format, int type, ByteBuffer pixels) {
+	/**
+	 * Reads width x height pixels from the unpack layout, converts them and sends them to one size ({@code level}) of the
+	 * renderer's picture. The game's own sheets come through here on 1.7.10: a size left out stays unfilled memory, and
+	 * everything drawn from it in the distance has holes or white spots.
+	 */
+	private static void upload(Tex tex, long handle, int level, int x, int y, int width, int height, int format, int type, ByteBuffer pixels) {
 		int components = components(format);
 		boolean packed = type == 0x8367 || type == 0x8035; // GL_UNSIGNED_INT_8_8_8_8(_REV)
 		if (components == 0 || !(type == 0x1401 || type == 0x1400 || packed && components == 4)) return;
@@ -599,17 +607,17 @@ public final class GLCompat {
 		boolean swap = type == 0x8035 && ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN; // 8_8_8_8: first component in the high byte
 		int base = base(tex.internalFormat);
 		// one- and two-component pictures keep a copy, so a later swizzle (GL_TEXTURE_SWIZZLE_*) can be applied to them
-		if (tex.copy == null && (base >= 1 && base <= 6) && (long) tex.width * tex.height <= 4096L * 4096L) tex.copy = new byte[tex.width * tex.height * 4];
-		if (base == 0 && format == 0x80E1 && !swap && tex.copy == null && plain(tex.swizzle)) { // already what the renderer stores
+		if (level == 0 && tex.copy == null && (base >= 1 && base <= 6) && (long) tex.width * tex.height <= 4096L * 4096L) tex.copy = new byte[tex.width * tex.height * 4];
+		if (base == 0 && format == 0x80E1 && !swap && (tex.copy == null || level > 0) && plain(tex.swizzle)) { // already what the renderer stores
 			if (stride == width * 4 || height == 1) {
-				Native.textureUpload(handle, 0, x, y, width, height, MemoryUtil.memAddress0(pixels) + start);
+				Native.textureUpload(handle, level, x, y, width, height, MemoryUtil.memAddress0(pixels) + start);
 				return;
 			}
 			ByteBuffer rows = MemoryUtil.memAlloc(width * height * 4);
 			try {
 				long from = MemoryUtil.memAddress0(pixels) + start, to = MemoryUtil.memAddress0(rows);
 				for (int row = 0; row < height; row++) MemoryUtil.memCopy(from + (long) row * stride, to + (long) row * width * 4, width * 4L);
-				Native.textureUpload(handle, 0, x, y, width, height, to);
+				Native.textureUpload(handle, level, x, y, width, height, to);
 			} finally {
 				MemoryUtil.memFree(rows);
 			}
@@ -618,8 +626,8 @@ public final class GLCompat {
 		// freed at once: an animated texture sends a picture every tick, more than the collector would clear away in time
 		ByteBuffer out = MemoryUtil.memAlloc(width * height * 4);
 		try {
-			convert(tex, x, y, width, height, format, components, pixelBytes, stride, start, swap, base, pixels, out);
-			Native.textureUpload(handle, 0, x, y, width, height, MemoryUtil.memAddress0(out));
+			convert(tex, level, x, y, width, height, format, components, pixelBytes, stride, start, swap, base, pixels, out);
+			Native.textureUpload(handle, level, x, y, width, height, MemoryUtil.memAddress0(out));
 		} finally {
 			MemoryUtil.memFree(out);
 		}
@@ -629,7 +637,7 @@ public final class GLCompat {
 		return swizzle[0] == 0x1903 && swizzle[1] == 0x1904 && swizzle[2] == 0x1905 && swizzle[3] == 0x1906;
 	}
 
-	private static void convert(Tex tex, int x, int y, int width, int height, int format, int components, int pixelBytes, int stride, int start, boolean swap, int base, ByteBuffer pixels, ByteBuffer out) {
+	private static void convert(Tex tex, int level, int x, int y, int width, int height, int format, int components, int pixelBytes, int stride, int start, boolean swap, int base, ByteBuffer pixels, ByteBuffer out) {
 		int[] rgba = new int[4];
 		for (int row = 0; row < height; row++) {
 			int at = start + row * stride;
@@ -663,7 +671,7 @@ public final class GLCompat {
 					case 7: rgba[0] = r; rgba[1] = g; rgba[2] = b; rgba[3] = 255; break;
 					default: rgba[0] = r; rgba[1] = g; rgba[2] = b; rgba[3] = a; break;
 				}
-				if (tex.copy != null) {
+				if (level == 0 && tex.copy != null) {
 					int to = ((y + row) * tex.width + x + col) * 4;
 					if (to >= 0 && to + 3 < tex.copy.length) {
 						tex.copy[to] = (byte) rgba[0]; tex.copy[to + 1] = (byte) rgba[1]; tex.copy[to + 2] = (byte) rgba[2]; tex.copy[to + 3] = (byte) rgba[3];
